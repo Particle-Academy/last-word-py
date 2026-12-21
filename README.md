@@ -316,6 +316,22 @@ index:
 or key does not resolve. `op_schema()` is the JSON Schema for one op, for
 validating ops on the wire or registering the vocabulary as an LLM tool.
 
+`reduce` says nothing about an op it skipped. `reduce_with_report` returns the
+same document plus one entry per skipped op:
+
+```python
+result = last_word.reduce_with_report(doc, ops)
+result["document"]   # exactly what last_word.reduce(doc, ops) returns
+result["skipped"]    # [{"index": 2, "op": "items.replace", "code": "wrong-list-kind",
+                     #   "reason": "items ops edit a list whose path ends in /items or /children."}]
+```
+
+`index` is the op's position in the list (0 for a single op). The codes are a
+closed list, `DocReducer.SKIP_CODES`: `unknown-op`, `invalid-doc`,
+`invalid-key`, `invalid-path`, `wrong-list-kind`, `path-unresolved`,
+`not-a-list`, `missing-value`, `invalid-index` and `index-out-of-range`, with
+the same messages PHP's `Agent::reduceWithReport` gives.
+
 ## Moving between runtimes
 
 The three engines are the same library. Only the call shape changes:
@@ -330,6 +346,7 @@ The three engines are the same library. Only the call shape changes:
 | repair | `Agent::validateAndRepair($doc)` | `Agent.validateAndRepair(doc)` | `last_word.validate_and_repair(doc)` |
 | errors | `SchemaException->errors` | `SchemaException.errors` | `SchemaException.errors` |
 | versions | `Agent::diff($a, $b)`, `Agent::reduce($doc, $ops)` | `Agent.diff(a, b)`, `Agent.reduce(doc, ops)` | `last_word.diff(a, b)`, `last_word.reduce(doc, ops)` |
+| skipped ops | `Agent::reduceWithReport($doc, $ops)` | `Agent.reduceWithReport(doc, ops)` | `last_word.reduce_with_report(doc, ops)` |
 
 `write` is async in Node **only** because browsers have no synchronous
 filesystem. PHP and Python are both synchronous, and that is the whole

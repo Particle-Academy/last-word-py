@@ -39,6 +39,8 @@ in the [README](./README.md).
 - **For an LLM:** `json_schema()` (draft 2020-12) for tool-use, `guide()` for
   the agent guide below, `describe(doc)` for a plain-text summary.
 - **Versions as ops:** `diff`, `reduce`, `op_schema`, `equivalent`.
+  `reduce_with_report(doc, ops)` returns `{document, skipped}`: reduce()'s
+  document plus each skipped op as `{index, op, code, reason}`.
 - The document model is plain `dict`s; `last_word` TypedDicts are editor hints
   only.
 

@@ -381,12 +381,27 @@ def reduce(doc: dict[str, Any], op_or_ops: dict[str, Any] | list[dict[str, Any]]
     passed in is modified, and the result shares no mutable structure with the
     inputs.
     """
+    return DocReducer.apply_all(doc, _op_list(op_or_ops, "reduce"))
+
+
+def reduce_with_report(doc: dict[str, Any], op_or_ops: dict[str, Any] | list[dict[str, Any]]) -> dict[str, Any]:
+    """`reduce()`, plus each op it skipped and why: `{document, skipped}`.
+
+    Each entry of `skipped` is `{index, op, code, reason}`: the op's position
+    in the list (0 for a single op), its name (None when it is not a string), a
+    stable code and a message. `document` is exactly what `reduce()` returns:
+    the report comes from the same decision that skips the op. The codes
+    (`DocReducer.SKIP_CODES`) and messages are PHP `Agent::reduceWithReport`'s.
+    """
+    return DocReducer.apply_all_with_report(doc, _op_list(op_or_ops, "reduce_with_report"))
+
+
+def _op_list(op_or_ops: Any, caller: str) -> list[Any]:
     if not is_array(op_or_ops):
-        raise TypeError(f"[last-word] reduce() takes an op or a list of ops, got {type(op_or_ops).__name__}")
+        raise TypeError(f"[last-word] {caller}() takes an op or a list of ops, got {type(op_or_ops).__name__}")
     items = pairs(op_or_ops)
     # PHP: `$opOrOps === [] || array_is_list($opOrOps) ? $opOrOps : [$opOrOps]`.
-    ops = [op for _, op in items] if is_list_pairs(items) else [op_or_ops]
-    return DocReducer.apply_all(doc, ops)
+    return [op for _, op in items] if is_list_pairs(items) else [op_or_ops]
 
 
 def op_schema() -> dict[str, Any]:

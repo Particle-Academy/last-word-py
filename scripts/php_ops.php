@@ -15,6 +15,8 @@ declare(strict_types=1);
  *
  *   {"fn": "diff", "a": {...}, "b": {...}}      -> {"ops": [...], "reduced": reduce(a, ops)}
  *   {"fn": "reduce", "doc": {...}, "ops": ...}  -> {"doc": {...}}
+ *   {"fn": "reduceWithReport", "doc": {...}, "ops": ...}
+ *                                               -> {"document": {...}, "skipped": [...]}
  *   {"fn": "equivalent", "a": {...}, "b": {...}} -> {"equivalent": bool}
  *   {"fn": "same", "a": ..., "b": ..., "wrap": [na, nb]}
  *                                               -> {"same": bool}, each side first
@@ -57,8 +59,8 @@ if ($argc < 2) {
 // Fail loudly if the autoloader found nothing, or found a PHP last-word too old
 // to diff. Without this every call answers "class not found", which reads like
 // a parity failure rather than a missing or stale checkout.
-if (! class_exists(\LastWord\Agent::class) || ! class_exists(\LastWord\Ops\DocDiff::class)) {
-    fwrite(STDERR, "LastWord\\Agent or LastWord\\Ops\\DocDiff not found. Set LAST_WORD_PHP_SRC to the src/ directory of PHP last-word 0.6.3 or later.\n");
+if (! class_exists(\LastWord\Agent::class) || ! class_exists(\LastWord\Ops\DocDiff::class) || ! method_exists(\LastWord\Agent::class, 'reduceWithReport')) {
+    fwrite(STDERR, "LastWord\\Agent::reduceWithReport or LastWord\\Ops\\DocDiff not found. Set LAST_WORD_PHP_SRC to the src/ directory of a PHP last-word with reduceWithReport (main after 0.21.0, last-word#14).\n");
     exit(3);
 }
 
@@ -84,6 +86,7 @@ foreach ($calls as $call) {
                 return ['ops' => $ops, 'reduced' => \LastWord\Agent::reduce($call['a'], $ops)];
             })(),
             'reduce' => ['doc' => \LastWord\Agent::reduce($call['doc'], $call['ops'])],
+            'reduceWithReport' => \LastWord\Agent::reduceWithReport($call['doc'], $call['ops']),
             'equivalent' => ['equivalent' => \LastWord\Agent::equivalent($call['a'], $call['b'])],
             'same' => ['same' => \LastWord\Ops\DocDiff::same(
                 $wrap($call['a'], $call['wrap'][0] ?? 0),

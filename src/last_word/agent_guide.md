@@ -150,6 +150,9 @@ genre, lead with what the reader must know or decide, and analyse rather than re
   Schema for one op (`{op:"blocks.replace", path:"/blocks", index:3, block:{...}}`; also
   `insert`, `remove`, `move`, and the same for `items`, `rows`, `cells`, plus `doc.set`).
   `Agent::reduce($doc, $ops)` applies one op or a list; an op that does not resolve is skipped.
+  `Agent::reduceWithReport($doc, $ops)` returns the same document as `{document, skipped}`, each
+  skipped op as `{index, op, code, reason}` (`index-out-of-range`, `wrong-list-kind`,
+  `missing-value`, `unknown-op`, ...): check `skipped` is empty before you call an edit done.
   `Agent::diff($a, $b)` gives the ops from `$a` to `$b` (store `diff($new, $old)` to keep a
   version), and `Agent::equivalent($a, $b)` says whether two documents write the same file.
 - Markdown: `Agent::toMarkdown($doc)` and `Agent::fromMarkdown($markdown)`.

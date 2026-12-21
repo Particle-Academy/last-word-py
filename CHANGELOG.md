@@ -11,6 +11,10 @@ minor.
 
 ## [Unreleased]
 
+### Added
+
+- **`last_word.reduce_with_report(doc, ops)` says which ops `reduce()` skipped, and why** (Particle-Academy/last-word#14). `reduce()` skips an op it cannot place (an `items.replace` at `/blocks`, a value under `block` where `item` is expected, an index past the end, an unknown `op`) and returns the document unchanged without a word. `reduce_with_report()` returns `{"document", "skipped"}`: `document` is exactly what `reduce()` returns, and each skipped op is `{"index", "op", "code", "reason"}`. Codes, a closed list in `DocReducer.SKIP_CODES`: `unknown-op`, `invalid-doc`, `invalid-key`, `invalid-path`, `wrong-list-kind`, `path-unresolved`, `not-a-list`, `missing-value`, `invalid-index`, `index-out-of-range`. The report comes from the same decision that skips the op, so the two cannot disagree; `DocReducer.apply_all_with_report()` is the same at the reducer level. Codes and messages are PHP's: `test_doc_ops_parity_php.py` runs every reducer case through PHP `Agent::reduceWithReport` too, so `scripts/php_ops.php` needs a PHP last-word that has it (its `main`). `reduce()` is unchanged. The agent guide names the new method (new hash). **Consumer action:** none.
+
 ### Changed
 
 - **CI: the lab-certificate gate verifies against the lab's rotated key list.**

@@ -196,6 +196,7 @@ peers' (`.ai/knowledge/last-word-spec.md`, and `documents.md` §5.4 for 9–11):
 | `test_part_xml.py` | the XML gate through the public reader and on its own, case for case with PHP's `PartXmlTest` |
 | `test_php_helpers.py` | the shims, `php_round` above all |
 | `test_doc_ops.py` | `diff` / `reduce` / `op_schema` / `equivalent`, case for case with PHP's `DocOpsTest` |
+| `test_doc_ops_report.py` | `reduce_with_report`: each skip's code and message, and that its document is `reduce()`'s, case for case with PHP's `DocOpsReportTest` |
 | `test_doc_ops_parity_php.py` | the same ops, key order and int/float included, as PHP's `Agent::diff` / `reduce` over one batched `scripts/php_ops.php` run |
 | `tests/conformance/` | the shared `fancy-conformance` fixture tables |
 

@@ -71,18 +71,58 @@ KINDS: dict[str, tuple[str, tuple[str, ...]]] = {
 
 _ACTIONS = ("insert", "remove", "move", "replace")
 
+#: Why an op was skipped: the closed list of codes `apply_all_with_report`
+#: reports, each with what it means. PHP `DocReducer::SKIP_CODES`, word for word.
+SKIP_CODES: dict[str, str] = {
+    "unknown-op": "`op` is not a string naming an op in the op schema",
+    "invalid-doc": "a doc.replace whose `doc` is not an object",
+    "invalid-key": "a doc.set whose `key` is not a non-empty string, or is `blocks`",
+    "invalid-path": "`path` is not a string holding a JSON Pointer",
+    "wrong-list-kind": "`path` ends in a list of another kind than the op edits (an items op at /blocks)",
+    "path-unresolved": "`path` leads nowhere in the document, or to a list that is not there for an op other than insert",
+    "not-a-list": "`path` leads to a value that is not a list",
+    "missing-value": "the op does not carry its value under the key its kind uses (`block`, `item`, `row`, `cell`)",
+    "invalid-index": "`index`, `from` or `to` is missing where required, or not a 0-based integer",
+    "index-out-of-range": "`index` or `from` is an integer outside the list",
+}
+
+#: Why an op was skipped, as (code, reason); None when it applied.
+Skip = tuple[str, str]
+
+_UNRESOLVED: Skip = ("path-unresolved", "The path does not lead to a list in this document.")
+
+
+class _Slot:
+    """Where the walk writes why an op was skipped (PHP passes `$skip` by reference)."""
+
+    __slots__ = ("skip",)
+
+    def __init__(self) -> None:
+        self.skip: Skip | None = None
+
 
 class DocReducer:
     """Namespace class, mirroring PHP's static `DocReducer`."""
 
     KINDS = KINDS
+    SKIP_CODES = SKIP_CODES
 
     @staticmethod
     def apply_all(doc: Any, ops: Any) -> Any:
         """Apply each op in `ops` in order. Returns a new document."""
+        return DocReducer.apply_all_with_report(doc, ops)["document"]
+
+    @staticmethod
+    def apply_all_with_report(doc: Any, ops: Any) -> dict[str, Any]:
+        """`apply_all`, plus each op it skipped: `{document, skipped}`, each
+        entry `{index, op, code, reason}`: the op's position in `ops`, its name
+        (None when not a string), a code from `SKIP_CODES` and a message. The
+        same decision skips the op and writes the entry, so `document` is
+        always what `apply_all` returns. PHP `DocReducer::applyAllWithReport()`."""
         _require_array(doc, "doc")
         _require_array(ops, "ops")
-        return copy.deepcopy(apply_all_shared(doc, values(ops)))
+        document, skipped = apply_all_shared_with_report(doc, values(ops))
+        return {"document": copy.deepcopy(document), "skipped": skipped}
 
     @staticmethod
     def apply(doc: Any, op: Any) -> Any:
@@ -110,13 +150,28 @@ def tokens(pointer: str) -> list[str] | None:
 def apply_all_shared(doc: Any, ops: list[Any]) -> Any:
     """`apply_all` without the final copy: the result may share structure with
     `doc` and the ops. Neither is modified. For callers that only compare."""
-    for op in ops:
-        doc = apply_shared(doc, op)
-    return doc
+    return apply_all_shared_with_report(doc, ops)[0]
+
+
+def apply_all_shared_with_report(doc: Any, ops: list[Any]) -> tuple[Any, list[dict[str, Any]]]:
+    """`apply_all_with_report` without the final copy."""
+    skipped: list[dict[str, Any]] = []
+    for index, op in enumerate(ops):
+        doc, skip = _step(doc, op)
+        if skip is not None:
+            name = get(op, "op")
+            skipped.append({"index": index, "op": name if isinstance(name, str) else None, "code": skip[0], "reason": skip[1]})
+    return doc, skipped
 
 
 def apply_shared(doc: Any, op: Any) -> Any:
     """`apply` without the final copy."""
+    return _step(doc, op)[0]
+
+
+def _step(doc: Any, op: Any) -> tuple[Any, Skip | None]:
+    """Apply one op: the document, and None or why the op was skipped. A
+    skipped op leaves the document as it was. PHP `DocReducer::step()`."""
     # PHP's `apply(array $doc, array $op)`: anything else is a TypeError there.
     _require_array(op, "op")
 
@@ -126,7 +181,9 @@ def apply_shared(doc: Any, op: Any) -> Any:
 
     if name == "doc.replace":
         replacement = get(op, "doc")
-        return replacement if is_array(replacement) else doc
+        if is_array(replacement):
+            return replacement, None
+        return doc, ("invalid-doc", "doc.replace needs a `doc` object.")
 
     if name == "doc.set":
         # A string key only: `(string) true` is "1", which set a key "1".
@@ -134,37 +191,46 @@ def apply_shared(doc: Any, op: Any) -> Any:
         key = key if isinstance(key, str) else ""
 
         if key in ("", "blocks"):
-            return doc
+            return doc, ("invalid-key", "doc.set needs a string `key` other than `blocks`.")
 
         value = get(op, "value")
         if value is None:
-            return without_key(doc, key)
-        return with_key(doc, key, value)
+            return without_key(doc, key), None
+        return with_key(doc, key, value), None
 
     kind, _, action = name.partition(".")
 
     if kind not in KINDS or action not in _ACTIONS:
-        return doc
+        return doc, ("unknown-op", "Not an op in the op schema.")
 
     value_key, ends = KINDS[kind]
     path = get(op, "path")
     parts = tokens(path) if isinstance(path, str) else None
 
-    if not parts or parts[-1] not in ends:
-        return doc
+    if not parts:
+        return doc, ("invalid-path", "`path` is not a JSON Pointer.")
 
-    return _edit(doc, parts, lambda current: _edit_list(current, action, op, value_key))
+    if parts[-1] not in ends:
+        listed = " or ".join(f"/{end}" for end in ends)
+        return doc, ("wrong-list-kind", f"{kind} ops edit a list whose path ends in {listed}.")
+
+    slot = _Slot()
+    edited = _edit(doc, parts, lambda current: _edit_list(current, name, action, op, value_key, slot), slot)
+
+    return (edited, None) if slot.skip is None else (doc, slot.skip)
 
 
-def _edit(node: Any, parts: list[str], change: Callable[[list[Any] | None], list[Any] | None]) -> Any:
+def _edit(node: Any, parts: list[str], change: Callable[[list[Any] | None], list[Any] | None], slot: _Slot) -> Any:
     """Walk to the list at `parts` and replace it with `change(list)`. A None
-    result (or an unreachable path) leaves the document as it was."""
+    result (or an unreachable path) leaves the document as it was, and puts
+    why in `slot`."""
     token, rest = parts[0], parts[1:]
     node_is_list = is_list(node)
 
     # A list is reached by position only. A name on a non-empty list (the
     # `blocks` in `/blocks/blocks`) is a path that does not resolve (PHP 0.6.3).
     if node_is_list and count(node) > 0 and not ctype_digit(token):
+        slot.skip = _UNRESOLVED
         return node
 
     key: Any = digits_to_int(token) if node_is_list and ctype_digit(token) else token
@@ -173,6 +239,7 @@ def _edit(node: Any, parts: list[str], change: Callable[[list[Any] | None], list
         current = get(node, key)
 
         if current is not None and not (is_array(current) and is_list(current)):
+            slot.skip = ("not-a-list", "The path leads to something that is not a list.")
             return node
 
         changed = change(None if current is None else values(current))
@@ -182,60 +249,85 @@ def _edit(node: Any, parts: list[str], change: Callable[[list[Any] | None], list
     child = get(node, key)
 
     if not is_array(child):
+        slot.skip = _UNRESOLVED
         return node
 
-    edited = _edit(child, rest, change)
+    edited = _edit(child, rest, change, slot)
 
     return node if edited is child else with_key(node, key, edited)
 
 
-def _edit_list(current: list[Any] | None, action: str, op: Any, value_key: str) -> list[Any] | None:
+def _edit_list(current: list[Any] | None, name: str, action: str, op: Any, value_key: str, slot: _Slot) -> list[Any] | None:
+    """The edited list, or None with `slot.skip` set to why the op cannot apply."""
     if current is None and action != "insert":
+        slot.skip = _UNRESOLVED
         return None
 
     out = [] if current is None else list(current)
     size = len(out)
+    no_value: Skip = ("missing-value", f"{name} carries its value under `{value_key}`.")
 
     if action == "insert":
         if not has(op, value_key):
+            slot.skip = no_value
             return None
         # An absent index appends; one that is present but not a position skips.
         index = position(get(op, "index")) if has(op, "index") else size
         if index is None:
+            slot.skip = _not_a_position("index")
             return None
         out.insert(max(0, min(size, index)), get(op, value_key))
         return out
 
     if action == "remove":
-        index = _or_minus_one(position(get(op, "index")))
-        if index < 0 or index >= size:
+        index = position(get(op, "index"))
+        slot.skip = _outside("index", index, size)
+        if slot.skip is not None or index is None:
             return None
         del out[index]
         return out
 
     if action == "replace":
-        index = _or_minus_one(position(get(op, "index")))
-        if index < 0 or index >= size or not has(op, value_key):
+        index = position(get(op, "index"))
+        slot.skip = _outside("index", index, size)
+        if slot.skip is not None or index is None:
+            return None
+        if not has(op, value_key):
+            slot.skip = no_value
             return None
         out[index] = get(op, value_key)
         return out
 
     if action == "move":
-        source = _or_minus_one(position(get(op, "from")))
+        source = position(get(op, "from"))
+        slot.skip = _outside("from", source, size)
+        if slot.skip is not None or source is None:
+            return None
         # An absent `to` stays put; one that is present but not a position skips.
         target = position(get(op, "to")) if has(op, "to") else source
-        if source < 0 or source >= size or target is None:
+        if target is None:
+            slot.skip = _not_a_position("to")
             return None
         moved = out.pop(source)
         out.insert(max(0, min(len(out), target)), moved)
         return out
 
+    # Unreachable: _step() only passes the four actions.
+    slot.skip = ("unknown-op", "Not an op in the op schema.")
     return None
 
 
-def _or_minus_one(value: int | None) -> int:
-    """`$value ?? -1`, without Python's `or` turning a 0 into -1."""
-    return -1 if value is None else value
+def _outside(field: str, value: int | None, size: int) -> Skip | None:
+    """None when `value` is an index into a list of `size`, else why not."""
+    if value is None:
+        return _not_a_position(field)
+    if value < 0 or value >= size:
+        return ("index-out-of-range", f"`{field}` {value} is outside a list of {size}.")
+    return None
+
+
+def _not_a_position(field: str) -> Skip:
+    return ("invalid-index", f"`{field}` is not a 0-based integer.")
 
 
 def _require_array(value: Any, name: str) -> None:

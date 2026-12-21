@@ -470,6 +470,21 @@ def _reducer_cases() -> dict[str, tuple[Any, Any]]:
             {"op": "doc.set", "key": "1", "value": "back"},
             {"op": "doc.set", "key": "3", "value": "gap"},
         ]),
+        # last-word#14: the skips reduce_with_report() names, each with its code.
+        "the skips the report names": ({**lw_ops_doc(), "odd": {"children": "not a list"}}, [
+            {"op": "items.replace", "path": "/blocks", "index": 3, "item": {"runs": []}},
+            {"op": "items.replace", "path": "/blocks/3/items", "index": 0, "block": {"runs": []}},
+            {"op": "blocks.replace", "path": "/blocks", "index": 8, "block": p("past the end")},
+            {"op": "items.move", "path": "/blocks/3/items", "from": 2, "to": 0},
+            {"op": "blocks.move", "path": "/blocks", "from": 0, "to": "end"},
+            {"op": "rows.replace", "path": "/blocks/4/rows", "row": {"cells": []}},
+            {"op": "cells.insert", "path": "/blocks/4/rows/0/cells", "index": 0},
+            {"op": "items.remove", "path": "/blocks/3/items/1/children", "index": 0},
+            {"op": "items.insert", "path": "/odd/children", "index": 0, "item": {"runs": []}},
+            {"op": "blocks.frobnicate", "path": "/blocks"},
+            {"op": "blocks.remove", "path": "/blocks", "index": 7},
+            {"op": "blocks.remove", "path": "/blocks", "index": 7},
+        ]),
         "one op, not a list": (lw_ops_doc(), {"op": "blocks.remove", "path": "/blocks", "index": 0}),
         "an op list keyed like a map": (lw_ops_doc(), {"0": {"op": "blocks.remove", "path": "/blocks", "index": 0}, "1": {"op": "doc.set", "key": "title", "value": "M"}}),
         "an empty op list": (lw_ops_doc(), []),
@@ -558,6 +573,13 @@ def _build_cases() -> list[tuple[str, dict[str, Any], Callable[[], Any]]]:
             f"reduce: {name}",
             {"fn": "reduce", "doc": doc_json, "ops": ops_json},
             lambda d=doc_json, o=ops_json: {"doc": last_word.reduce(d, o)},
+        ))
+        # The same ops through the report (last-word#14): which ops were
+        # skipped, the code and the words, as well as the document.
+        cases.append((
+            f"reduceWithReport: {name}",
+            {"fn": "reduceWithReport", "doc": doc_json, "ops": ops_json},
+            lambda d=doc_json, o=ops_json: last_word.reduce_with_report(d, o),
         ))
 
     for name, (a, b) in _equivalent_pairs().items():
@@ -649,7 +671,7 @@ def test_the_oracle_is_the_reference_release_or_later(php_results: list[dict[str
 
 
 def test_the_batch_covers_every_call_shape() -> None:
-    assert {call["fn"] for _, call, _ in CASES} == {"diff", "reduce", "equivalent", "same", "opSchema", "hunks"}
+    assert {call["fn"] for _, call, _ in CASES} == {"diff", "reduce", "reduceWithReport", "equivalent", "same", "opSchema", "hunks"}
     assert len({case_id for case_id, _, _ in CASES}) == len(CASES)
     assert len(CASES) > 550
 
