@@ -35,6 +35,7 @@ from ..helpers.php import (
     php_str,
 )
 from ..writer import template_section
+from . import run_walk
 from .schema import Schema
 
 _HEX6 = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -485,6 +486,7 @@ class Validator:
             self._columns_at.update(dict.fromkeys(stretch["blocks"], count))
             _validate_inherited_columns(stretch, doc, errors)
         self._validate_blocks(doc["blocks"], "blocks", errors)
+        _validate_bookmarks(doc, errors)
 
         return errors
 
@@ -645,7 +647,19 @@ class Validator:
             self._validate_page_break(block, path, errors)
         elif block_type == "columnBreak":
             self._validate_column_break(path, errors)
+        elif block_type == "toc":
+            self._validate_toc(block, path, errors)
         # hr carries nothing to check.
+
+    def _validate_toc(self, block: dict, path: str, errors: list[dict[str, str]]) -> None:
+        """A table of contents: `levels` 1-6 when present, and only at the top level of
+        the body (a header, a footer and a footnote refuse it by type)."""
+        if "levels" in block:
+            levels = block["levels"]
+            if not is_php_int(levels) or not 1 <= levels <= Schema.MAX_HEADING_LEVEL:
+                errors.append(_error(f"{path}.levels", f"toc levels must be an integer from 1 to {Schema.MAX_HEADING_LEVEL}"))
+        if self._context == "body" and re.fullmatch(r"blocks\[[0-9]+\]", path) is None:
+            errors.append(_error(f"{path}.type", "a toc goes at the top level of the body, not in a quote or a table cell"))
 
     def _validate_column_break(self, path: str, errors: list[dict[str, str]]) -> None:
         """A column break: top level of the body only (Word breaks a column of the
@@ -927,6 +941,26 @@ class Validator:
                         else 'run requires a string "text"',
                     )
                 )
+            if "bookmark" in run:
+                self._validate_bookmark(run, run_path, errors)
+            if "field" in run:
+                if "footnote" in run:
+                    errors.append(_error(f"{run_path}.field", "a footnote mark cannot carry a field; put it on a run of its own"))
+                elif self._context == "band":
+                    errors.append(
+                        _error(
+                            f"{run_path}.field",
+                            'in a header or footer write the token in the text ("Page {page}"); field is for body text',
+                        )
+                    )
+                elif not Schema.is_field_token(run["field"]):
+                    errors.append(
+                        _error(
+                            f"{run_path}.field",
+                            "field must be exactly one field token: {page}, {pages}, {section}, {sectionpages}, "
+                            "{author}, {title}, {filename}, {date}, {time}, {date:FORMAT} or {time:FORMAT}",
+                        )
+                    )
             if "footnote" in run:
                 self._validate_footnote(run, run_path, errors)
             for flag in Schema.RUN_FLAGS:
@@ -952,6 +986,26 @@ class Validator:
                 errors.append(_error(f"{run_path}.font", "run font must be a font family name"))
             _check_number(run.get("size"), f"{run_path}.size", "run size", errors, True)
             _check_number(run.get("letterSpacing"), f"{run_path}.letterSpacing", "run letterSpacing", errors)
+
+    def _validate_bookmark(self, run: dict, run_path: str, errors: list[dict[str, str]]) -> None:
+        """A run's `bookmark`: a name (`Schema.BOOKMARK_NAME`), not reserved, on a run of
+        body text. Uniqueness is the document's, checked once it is all seen."""
+        if self._context == "textbox":
+            return  # refused with the text box's content
+        name = run["bookmark"]
+        message = None
+        if "footnote" in run:
+            message = "a footnote mark cannot carry a bookmark; put it on the run before it"
+        elif self._context == "band":
+            message = "a bookmark goes in the body, not in a header or footer"
+        elif self._context == "footnote":
+            message = "a bookmark goes in the body, not in a footnote"
+        elif not Schema.is_bookmark_name(name):
+            message = "a bookmark name is a letter, then letters, digits or _, at most 40 characters"
+        elif name.startswith(Schema.BOOKMARK_RESERVED_PREFIX):
+            message = f"bookmark names starting {Schema.BOOKMARK_RESERVED_PREFIX} are reserved"
+        if message is not None:
+            errors.append(_error(f"{run_path}.bookmark", message))
 
     def _validate_footnote(self, run: dict, run_path: str, errors: list[dict[str, str]]) -> None:
         """A footnote run: `{"text": "", "footnote": {"blocks": [...]}}`.
@@ -1022,6 +1076,65 @@ class Validator:
                 continue
             for inner, inner_at in _inner_blocks(block, at):
                 self._refuse_in_footnote(inner, inner_at, errors, depth + 1)
+
+
+def _validate_bookmarks(doc: dict[str, Any], errors: list[dict[str, str]]) -> None:
+    """What only the whole document can say: every body bookmark unique (ignoring case, as
+    Word compares them), at most `Schema.MAX_BOOKMARKS` of them and `Schema.MAX_TOCS` toc
+    blocks, and every internal link (`"#name"`, in the body, a footnote or a header or
+    footer) naming one that exists. PHP `validateBookmarks()`."""
+    if sum(1 for b in doc["blocks"] if isinstance(b, dict) and b.get("type") == "toc") > Schema.MAX_TOCS:
+        errors.append(_error("blocks", f"a document holds at most {Schema.MAX_TOCS} toc blocks"))
+
+    runs = run_walk.all_runs(doc)
+    names: dict[str, str] = {}
+    seen: dict[str, str] = {}
+    for run, path, where in runs:
+        name = run.get("bookmark")
+        if (
+            where != "body"
+            or "footnote" in run
+            or not Schema.is_bookmark_name(name)
+            or name.startswith(Schema.BOOKMARK_RESERVED_PREFIX)
+        ):
+            continue
+        key = name.lower()
+        if key in seen:
+            errors.append(
+                _error(
+                    f"{path}.bookmark",
+                    f'bookmark "{name}" is already used at {seen[key]} (names are compared ignoring case, as Word does)',
+                )
+            )
+            continue
+        seen[key] = path
+        names[key] = name
+    if len(seen) > Schema.MAX_BOOKMARKS:
+        errors.append(_error("blocks", f"a document holds at most {Schema.MAX_BOOKMARKS} bookmarks (found {len(seen)})"))
+
+    known = list(names.values())
+    listed = (", ".join(known[:10]) + (", ..." if len(known) > 10 else "")) if known else "none"
+    for run, path, _ in runs:
+        link = run.get("link")
+        if not isinstance(link, str) or not link.startswith("#"):
+            continue
+        target = link[1:]
+        if not Schema.is_bookmark_name(target):
+            errors.append(
+                _error(
+                    f"{path}.link",
+                    'an internal link is "#" and a bookmark name: a letter, then letters, digits or _, at most 40 characters',
+                )
+            )
+        elif target.lower() not in names:
+            errors.append(
+                _error(
+                    f"{path}.link",
+                    f'no bookmark named "{target}" in the document (bookmarks: {listed}); '
+                    f'put "bookmark": "{target}" on the run to jump to',
+                    "bookmark_unknown",
+                )
+            )
 
 
 def _validate_inherited_columns(stretch: dict[str, Any], doc: dict[str, Any], errors: list[dict[str, str]]) -> None:

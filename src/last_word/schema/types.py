@@ -28,6 +28,8 @@ class Run(TypedDict, total=False):
     strike: bool
     code: bool
     link: str
+    bookmark: str
+    field: str
     color: str
     highlight: str
     footnote: Footnote
@@ -124,6 +126,11 @@ class PageBreakBlock(TypedDict, total=False):
     page: dict[str, Any]
 
 
+class TocBlock(TypedDict, total=False):
+    type: Literal["toc"]
+    levels: int
+
+
 class ColumnBreakBlock(TypedDict):
     type: Literal["columnBreak"]
 
@@ -143,6 +150,7 @@ Block = (
     | ChartBlock
     | PageBreakBlock
     | HrBlock
+    | TocBlock
     | ColumnBreakBlock
 )
 
@@ -217,6 +225,7 @@ __all__ = [
     "TableBlock",
     "TableCell",
     "TableRow",
+    "TocBlock",
     "ValidationError",
     "WriteResult",
 ]

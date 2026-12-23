@@ -108,8 +108,6 @@ MAX_CONTAINER_DEPTH = 64
 _SKIPPED_INLINE = frozenset(
     {
         "pPr",
-        "bookmarkStart",
-        "bookmarkEnd",
         "proofErr",
         "del",
         "commentRangeStart",
@@ -130,6 +128,19 @@ HEADER_FILL = "E7E7E7"
 BOX_EDGES = ("top", "left", "bottom", "right")
 
 TABLE_EDGES = ("top", "left", "bottom", "right", "insideH", "insideV")
+
+#: Complex fields nested deeper than this are counted, not tracked: the stack is walked
+#: for every piece of text.
+_MAX_FIELD_DEPTH = 32
+
+#: How many tables of contents the reader looks for the end of: each look may walk the document.
+_MAX_TOC_SCANS = 20
+
+_TOC_INSTRUCTION = re.compile(r"\s*TOC(?:\s|$)", re.ASCII | re.IGNORECASE)
+_TOC_LEVELS = re.compile(r'\\o\s*(?:"\s*)?\d\s*-\s*(\d)', re.ASCII)
+
+#: Marks a bookmark's start or end among the runs, until `_resolve_bookmarks()`.
+_BOOKMARK = "\0bookmark"
 
 #: Marks the "\n" run a `w:br w:type="column"` reads as, until its paragraph is split.
 _COLUMN_MARK = "\0columnBreak"
@@ -406,6 +417,11 @@ class DocxReader:
         self._content_width = 9360
         # How many columns the section being read has.
         self._section_columns = 1
+        # Body bookmarks read so far: their names, lower-cased, and their `w:id`s.
+        self._bookmarks_seen: set[str] = set()
+        self._bookmark_ids: set[str] = set()
+        self._toc_count = 0
+        self._toc_scans = 0
         self._source_kind = office_template.DOCUMENT
         # The document's footnotes, by `w:id`, from the part its `footnotes`
         # relationship names: its own `w:footnote` elements (separators and
@@ -427,6 +443,10 @@ class DocxReader:
         self._in_band = False
         self._band_cache = {}
         self._band_media_bytes = 0
+        self._bookmarks_seen = set()
+        self._bookmark_ids = set()
+        self._toc_count = 0
+        self._toc_scans = 0
         document_xml = self._open_archive(data)
 
         root = _parse_xml(document_xml)
@@ -1017,7 +1037,12 @@ class DocxReader:
             flush_quote()
 
         section_ended = False
-        for node in self._block_children(container):
+        # Inside a table of contents: the child index of the paragraph that ends it and
+        # the end itself. Its paragraphs are Word's cached entries, which the toc block
+        # regenerates, so they are skipped.
+        toc_until: tuple[int, ET.Element] | None = None
+        children = self._block_children(container)
+        for index, node in enumerate(children):
             if section_ended:
                 flush_all()
                 self._end_section(blocks)
@@ -1029,6 +1054,38 @@ class DocxReader:
             ):
                 section_ended = True  # after this paragraph, whatever it turns out to hold
             name = _local(node.tag)
+            if toc_until is not None:
+                if index < toc_until[0]:
+                    continue
+                # The paragraph the TOC ends in: what follows the end is the document's.
+                tail = self._paragraph_part(node, toc_until[1], False)
+                toc_until = None
+                blocks.extend(tail)
+                continue
+            if name == "p" and not self._in_band and not self._in_footnote:
+                toc = _toc_start(node)
+                if toc is not None:
+                    # A TOC becomes a toc block only where the model can hold one -- top
+                    # level, within the cap -- and only when its end is found. Anything
+                    # else reads as its text.
+                    levels, begin = toc
+                    close = None
+                    if top_level and self._toc_count < Schema.MAX_TOCS:
+                        if self._toc_scans < _MAX_TOC_SCANS:
+                            close = _toc_close(children, index, begin)
+                        self._toc_scans += 1
+                    if close is None:
+                        self._note_once("/blocks", "structure-not-recovered")
+                    else:
+                        flush_all()
+                        blocks.extend(self._paragraph_part(node, begin, True))
+                        blocks.append({"type": "toc", **({"levels": levels} if levels != Schema.TOC_LEVELS_DEFAULT else {})})
+                        self._toc_count += 1
+                        if close[0] == index:
+                            blocks.extend(self._paragraph_part(node, close[1], False))
+                        else:
+                            toc_until = close
+                        continue
             if name == "tbl":
                 flush_all()
                 blocks.append(self._parse_table(node, inside_quote, depth))
@@ -1171,6 +1228,26 @@ class DocxReader:
 
         return blocks
 
+    def _paragraph_part(self, p: ET.Element, at: ET.Element, before: bool) -> list[dict[str, Any]]:
+        """What a paragraph holds before (or after) the element `at` -- the text around a
+        TOC -- as the blocks it reads as: a paragraph when there is text, nothing
+        otherwise. Read from a copy of the paragraph cut at the child that holds `at`.
+        PHP `paragraphPart()`."""
+        position = next((k for k, child in enumerate(p) if any(el is at for el in child.iter())), None)
+        if position is None:
+            return []
+        cut = ET.Element(p.tag, dict(p.attrib))
+        for k, child in enumerate(p):
+            if k < position if before else k > position or _local(child.tag) == "pPr":
+                cut.append(child)
+        read = self._parse_paragraph_node(cut)
+        if _plain_text(read["runs"]) == "":
+            return []
+        para: dict[str, Any] = {"type": "paragraph", "runs": read["runs"]}
+        if read["align"] is not None:
+            para["align"] = read["align"]
+        return [{**para, **read["props"]}]
+
     def _block_children(self, container: ET.Element) -> list[ET.Element]:
         """Children of a block container, descending into w:customXml and
         unknown w:sdt wrappers so wrapped content degrades instead of vanishing.
@@ -1301,8 +1378,26 @@ class DocxReader:
 
         # `leading`: pictures met before any of the paragraph's text, which a header or
         # footer puts first. `field`: see `_band_field()`.
-        state: dict[str, Any] = {"pageBreak": False, "images": [], "leading": [], "seenText": False, "field": None}
+        # `fields`: the complex fields open in body text, outermost first. Field markup
+        # that does not balance inside the paragraph is not tracked at all: the paragraph
+        # reads as its text, and says so.
+        fields_off = not self._in_band and not _fields_balance(p)
+        if fields_off:
+            self._note_once("/blocks", "structure-not-recovered")
+        state: dict[str, Any] = {
+            "pageBreak": False,
+            "images": [],
+            "leading": [],
+            "seenText": False,
+            "field": None,
+            "fields": [],
+            "fieldOverflow": 0,
+            "fieldsOff": fields_off,
+        }
         runs = self._parse_inline_container(p, None, state)
+        # A field still capturing at the paragraph's end: its text, as text.
+        runs.extend({"text": f["text"]} for f in state["fields"] if f["token"] is not None and f["text"] != "")
+        runs = _resolve_bookmarks(runs)
         props = _parse_paragraph_properties(p_pr)
 
         # The runs between column breaks, for a paragraph that splits there; and the runs
@@ -1370,6 +1465,35 @@ class DocxReader:
                     state["seenText"] = True
 
                 stack.append((iter(list(node)), current_link, [], token_run))
+            elif name == "fldSimple" and _field_token(_w_attr(node, "instr") or "") != "":
+
+                def field_run(
+                    inner: list[dict[str, Any]], out: list[dict[str, Any]] = out, token: str = _field_token(_w_attr(node, "instr") or "")
+                ) -> None:
+                    # In body text an allow-listed field is a field run, its cached result
+                    # the text; any other keeps its text.
+                    texts = [run for run in inner if _BOOKMARK not in run]
+                    first = {"text": "", "field": token, **(texts[0] if texts else {})}
+                    first.pop(_COLUMN_MARK, None)
+                    first["text"] = "".join(run["text"] for run in texts)
+                    first["field"] = first.pop("field")  # last, as PHP adds it
+                    out.append(first)
+                    state["seenText"] = True
+
+                stack.append((iter(list(node)), current_link, [], field_run))
+            elif name in ("bookmarkStart", "bookmarkEnd"):
+                # Body bookmarks only, as markers `_resolve_bookmarks()` turns back into runs.
+                if self._in_band or self._in_footnote:
+                    continue
+                bookmark_id = _w_attr(node, "id") or ""
+                if name == "bookmarkEnd":
+                    # Only the end of a bookmark that was read: a hidden one's (_GoBack)
+                    # must not cut a user bookmark's range.
+                    if bookmark_id in self._bookmark_ids:
+                        out.append({_BOOKMARK: "end", "id": bookmark_id})
+                elif bookmark_id not in self._bookmark_ids and self._accept_bookmark(_w_attr(node, "name") or ""):
+                    self._bookmark_ids.add(bookmark_id)
+                    out.append({_BOOKMARK: "start", "id": bookmark_id, "name": _w_attr(node, "name") or ""})
             elif name == "hyperlink":
                 rid = _w_attr(node, "id")
                 target = self._rels.get(rid, {}).get("target") if rid is not None else None
@@ -1384,6 +1508,20 @@ class DocxReader:
                 stack.append((iter(list(node)), current_link, out, None))
 
         return runs
+
+    def _accept_bookmark(self, name: str) -> bool:
+        """Whether a body bookmark of this name is read: a name the model takes (Word's
+        hidden `_` ones are not), not the reserved code-language prefix, not a second of
+        the same name ignoring case, and within the document's cap."""
+        if (
+            not Schema.is_bookmark_name(name)
+            or name.startswith(Schema.BOOKMARK_RESERVED_PREFIX)
+            or name.lower() in self._bookmarks_seen
+            or len(self._bookmarks_seen) >= Schema.MAX_BOOKMARKS
+        ):
+            return False
+        self._bookmarks_seen.add(name.lower())
+        return True
 
     def _parse_run(
         self, r: ET.Element, link: str | None, state: dict[str, Any]
@@ -1413,7 +1551,25 @@ class DocxReader:
             name = _local(node.tag)
             if self._in_band and name in ("fldChar", "instrText"):
                 text += self._band_field(node, state)
+            elif name in ("fldChar", "instrText"):
+                if state["fieldsOff"]:
+                    continue
+                done = _body_field(node, state)
+                if done is not None:
+                    flush()
+                    if done["token"] is not None:
+                        run_props = props if done["props"] is None else done["props"]
+                        out.append({**self._run_from(done["text"], run_props, link), "field": done["token"]})
+                        state["seenText"] = True
             elif name == "t":
+                capture = None if self._in_band else _body_field_capture(state)
+                if capture is False:
+                    continue  # an instruction's own text, not the document's
+                if capture is not None:
+                    capture["text"] += _text_content(node)
+                    if capture["props"] is None:
+                        capture["props"] = props
+                    continue
                 if state["field"] is not None:
                     continue  # the cached result of a field already read as its token
                 piece = _text_content(node)
@@ -2100,6 +2256,162 @@ def _field_token(instr: str) -> str:
     return Schema.field_token_of(instr) or ""
 
 
+# ─── Fields, tables of contents and bookmarks ────────────────────────────
+
+
+def _toc_levels(instr: str) -> int:
+    """`\\o "1-n"` gives the levels, clamped to 1-6; without one they are the default."""
+    match = _TOC_LEVELS.search(instr)
+    return max(1, min(Schema.MAX_HEADING_LEVEL, int(match.group(1)))) if match is not None else Schema.TOC_LEVELS_DEFAULT
+
+
+def _toc_start(p: ET.Element) -> tuple[int, ET.Element] | None:
+    """Where a paragraph starts a table of contents: its levels and the field's begin (or
+    the `w:fldSimple`, whole in itself), or None when it holds none. PHP `tocStart()`."""
+    opened: ET.Element | None = None
+    instr = ""
+    for el in p.iter():
+        name = _local(el.tag)
+        if name == "fldSimple":
+            simple = _w_attr(el, "instr") or ""
+            if _TOC_INSTRUCTION.match(simple) is not None:
+                return _toc_levels(simple), el
+        elif name == "fldChar":
+            if _w_attr(el, "fldCharType") == "begin":
+                opened, instr = el, ""
+            elif opened is not None and _TOC_INSTRUCTION.match(instr) is not None:
+                return _toc_levels(instr), opened
+            else:
+                opened = None
+        elif name == "instrText" and opened is not None:
+            instr += _text_content(el)
+    return None
+
+
+def _toc_close(children: list[ET.Element], start: int, begin: ET.Element) -> tuple[int, ET.Element] | None:
+    """Where the TOC that `begin` opens ends: the index of the container child holding its
+    end, and the end, or None when the container ends first. PHP `tocClose()`."""
+    if _local(begin.tag) == "fldSimple":
+        return start, begin
+    depth = 0
+    counting = False
+    for i in range(start, len(children)):
+        for el in children[i].iter():
+            if _local(el.tag) != "fldChar":
+                continue
+            counting = counting or el is begin
+            if not counting:
+                continue
+            kind = _w_attr(el, "fldCharType")
+            if kind == "begin":
+                depth += 1
+            elif kind == "end":
+                depth -= 1
+                if depth == 0:
+                    return i, el
+    return None
+
+
+def _fields_balance(p: ET.Element) -> bool:
+    """Whether every complex field in the paragraph begins and ends in it."""
+    depth = 0
+    for el in p.iter():
+        if _local(el.tag) == "fldChar":
+            kind = _w_attr(el, "fldCharType")
+            depth += (kind == "begin") - (kind == "end")
+            if depth < 0:
+                return False
+    return depth == 0
+
+
+def _body_field(node: ET.Element, state: dict[str, Any]) -> dict[str, Any] | None:
+    """One piece of a complex field in body text. Fields nest, so they are a stack.
+
+    An allow-listed one (`Schema.field_token_of()`) not inside another is captured: its
+    cached result becomes a run with `field`, and is returned when its end arrives
+    (`token` None for anything else that ends, which signals the text before it to be
+    flushed). Any other field keeps its cached result as text, and a field inside
+    another's instruction (an IF's PAGE) is the instruction's, never text. None while
+    nothing ends. PHP `bodyField()`."""
+    fields: list[dict[str, Any]] = state["fields"]
+    top = fields[-1] if fields else None
+    if _local(node.tag) == "instrText":
+        if top is not None and not top["separated"]:
+            top["instr"] += _text_content(node)
+        return None
+    kind = _w_attr(node, "fldCharType")
+    if kind == "begin":
+        if len(fields) >= _MAX_FIELD_DEPTH:
+            state["fieldOverflow"] += 1
+        else:
+            fields.append({"instr": "", "separated": False, "token": None, "text": "", "props": None})
+        return None
+    if state["fieldOverflow"] > 0:
+        state["fieldOverflow"] -= kind == "end"
+        return None
+    if top is None:
+        return None
+    if kind == "separate":
+        top["separated"] = True
+        token = _field_token(top["instr"])
+        if token != "" and all(f["separated"] and f["token"] is None for f in fields[:-1]):
+            top["token"] = token
+    elif kind == "end":
+        fields.pop()
+        if top["token"] is not None or not fields:
+            return top
+    return None
+
+
+def _body_field_capture(state: dict[str, Any]) -> dict[str, Any] | bool | None:
+    """Where body text goes while fields are open: False when it is an instruction's (some
+    open field has not reached its result), the capturing field when one is, and None
+    when it is plain text."""
+    capture = None
+    for field in state["fields"]:
+        if not field["separated"]:
+            return False
+        if capture is None and field["token"] is not None:
+            capture = field
+    return capture
+
+
+def _resolve_bookmarks(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Bookmark markers back into runs: a bookmark whose start and end hold exactly one run
+    of text (after merging) is that run's `bookmark`; any other -- one spanning
+    differently formatted runs, or ending in a later paragraph -- is a point,
+    `{"text": "", "bookmark": name}`, where it starts. PHP `resolveBookmarks()`."""
+    markers = [i for i, run in enumerate(runs) if _BOOKMARK in run]
+    if not markers:
+        return runs
+    ends: dict[str, int] = {}
+    for i in markers:
+        if runs[i][_BOOKMARK] == "end":
+            ends.setdefault(runs[i]["id"], i)
+    # The marker after each one: a bookmark attaches only when the next marker is its own
+    # end, so the runs between are looked at once.
+    following = dict(zip(markers, markers[1:]))
+    out: list[dict[str, Any]] = []
+    i = 0
+    while i < len(runs):
+        run = runs[i]
+        i += 1
+        kind = run.get(_BOOKMARK)
+        if kind is None:
+            out.append(run)
+        if kind != "start":
+            continue
+        end = ends.get(run["id"])
+        if end is not None and following.get(i - 1) == end:
+            merged = _merge_runs(runs[i:end])
+            if len(merged) == 1 and merged[0]["text"] != "" and not merged[0].keys() & {"footnote", "field", "bookmark"}:
+                out.append({**merged[0], "bookmark": run["name"]})
+                i = end + 1
+                continue
+        out.append({"text": "", "bookmark": run["name"]})
+    return out
+
+
 def _first_child_by_name(parent: ET.Element | None, local_name: str) -> ET.Element | None:
     if parent is None:
         return None
@@ -2157,17 +2469,18 @@ def _merge_runs(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     merged: list[dict[str, Any]] = []
     for run in runs:
         # A footnote run's text is always "", and it is never merged: two
-        # identical footnotes in a row are two footnotes.
-        is_note = "footnote" in run
-        if run["text"] == "" and not is_note:
+        # identical footnotes in a row are two footnotes. A field is never merged
+        # either, and a bookmark or a field with no text is still there.
+        is_note = "footnote" in run or "field" in run
+        if run["text"] == "" and not is_note and "bookmark" not in run:
             continue
-        if merged and not is_note and "footnote" not in merged[-1]:
+        if merged and not is_note and "footnote" not in merged[-1] and "field" not in merged[-1]:
             a = {k: v for k, v in merged[-1].items() if k != "text"}
             b = {k: v for k, v in run.items() if k != "text"}
             if a == b:
                 merged[-1]["text"] += run["text"]
                 continue
-        merged.append(run)
+        merged.append(dict(run))  # its own copy: its text may grow
     return merged
 
 

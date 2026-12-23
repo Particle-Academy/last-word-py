@@ -39,6 +39,7 @@ class Schema:
         "chart",
         "pageBreak",
         "hr",
+        "toc",
         "columnBreak",
     )
 
@@ -169,6 +170,17 @@ class Schema:
     }
 
     @staticmethod
+    def is_bookmark_name(name: Any) -> bool:
+        """Whether a value is a valid bookmark name (the reserved prefix aside)."""
+        return isinstance(name, str) and Schema.BOOKMARK_NAME.fullmatch(name) is not None
+
+    @staticmethod
+    def is_field_token(value: Any) -> bool:
+        """Whether a value is exactly one field token, the whole string and nothing else:
+        what a run's `field` must be."""
+        return isinstance(value, str) and Schema.FIELD_TOKEN.fullmatch(value) is not None
+
+    @staticmethod
     def split_field_tokens(text: str) -> list[str | dict[str, str]]:
         """Header/footer text split into literal text and field tokens, in order.
 
@@ -226,6 +238,19 @@ class Schema:
 
     #: Max heading level in the model (Word tolerates 9; we clamp on read/repair).
     MAX_HEADING_LEVEL = 6
+
+    #: A run's `bookmark`: Word's own grammar, less its hidden `_` names.
+    BOOKMARK_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,39}")
+
+    #: The pre-0.2.0 code-language bookmark prefix, still read as a code block's language.
+    BOOKMARK_RESERVED_PREFIX = "LastWordCode_"
+
+    MAX_BOOKMARKS = 10000
+
+    MAX_TOCS = 10
+
+    #: The heading levels a `toc` lists when it does not say.
+    TOC_LEVELS_DEFAULT = 3
 
     #: The most columns one table cell may span. Columns are what a span costs:
     #: the writer makes work per grid column, so without a ceiling a few bytes of
@@ -372,7 +397,37 @@ class Schema:
                 "strike": {"type": "boolean"},
                 "code": {"type": "boolean"},
                 "smallCaps": {"type": "boolean"},
-                "link": {"type": "string", "description": "Hyperlink target URL."},
+                "link": {
+                    "type": "string",
+                    "description": (
+                        'Hyperlink target URL, or "#name" to jump to the run in this document whose bookmark is "name".'
+                    ),
+                },
+                "bookmark": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_]{0,39}$",
+                    "description": (
+                        'Names the place this run marks, so a link "#name" can jump to it: {"text": "Results", '
+                        '"bookmark": "results"} on a heading, and {"text": "see Results", "link": "#results"} '
+                        "elsewhere. A letter, then letters, digits or _, at most 40; unique in the document, "
+                        'ignoring case. A run with text "" marks a point. Body text only: not in a header, a '
+                        "footer or a footnote, and not on a footnote mark."
+                    ),
+                },
+                "field": {
+                    "type": "string",
+                    "pattern": (
+                        "^\\{(?:page|pages|section|sectionpages|author|title|filename|"
+                        '(?:date|time)(?::[^{}"\\\\]+)?)\\}$'
+                    ),
+                    "description": (
+                        "A live Word field in body text, one token: {page}, {pages}, {section}, {sectionpages}, "
+                        "{author}, {title}, {filename}, {date}, {time}, or {date:FORMAT} / {time:FORMAT} with a "
+                        "Word picture such as {date:d MMMM yyyy}. text is the value shown until Word updates the "
+                        'field: {"text": "1", "field": "{page}"}. Braces in plain text stay literal. In a header '
+                        "or footer write the token in the text instead."
+                    ),
+                },
                 "color": hex_color,
                 "highlight": hex_color,
                 "size": {
@@ -714,6 +769,24 @@ class Schema:
                 "type": "object",
                 "required": ["type"],
                 "properties": {"type": {"const": "hr"}},
+            },
+            "toc": {
+                "type": "object",
+                "required": ["type"],
+                "description": (
+                    "A table of contents: Word lists the document's headings here, each linked to its heading, "
+                    'and updates it, page numbers included, when the file opens. Put a "Contents" heading or '
+                    f"paragraph above it. Top level of the body only, at most {Schema.MAX_TOCS}."
+                ),
+                "properties": {
+                    "type": {"const": "toc"},
+                    "levels": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": Schema.MAX_HEADING_LEVEL,
+                        "description": "The deepest heading level listed: 3 lists headings 1 to 3. 3 by default.",
+                    },
+                },
             },
             "columnBreak": {
                 "type": "object",

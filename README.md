@@ -64,10 +64,13 @@ unions — exactly what an agent emits:
 | chart | `{"type": "chart", "option": <ECharts option>, "widthPx"?, "heightPx"?, "width"? (% of column), "numberFormat"?, "alt"?}` — a native, editable Word chart (bar / column / line / pie) with an embedded workbook; `option` is the same field dark-slide's chart takes |
 | pageBreak | `{"type": "pageBreak", "page"?}` |
 | columnBreak | `{"type": "columnBreak"}` (top level, in a stretch with columns) |
+| toc | `{"type": "toc", "levels"?: 1-6}` — a table of contents, top level only |
 | hr | `{"type": "hr"}` |
 
 A `Run` is an inline span: `{"text", "bold"?, "italic"?, "underline"?,
 "strike"?, "code"?, "link"?, "color"?, "highlight"?}` (colors are `#RRGGBB`).
+`"bookmark": "name"` marks a place that `"link": "#name"` jumps to, and `"field": "{page}"` makes the run a live Word field
+([AGENTS.md](AGENTS.md#bookmarks-internal-links-fields-and-a-table-of-contents)).
 A footnote is a run too: `{"text": "", "footnote": {"blocks": […]}}` (see
 Footnotes below).
 

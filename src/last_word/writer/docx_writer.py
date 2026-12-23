@@ -67,6 +67,7 @@ from ..helpers import chart as chart_model
 from ..helpers import image_size
 from ..helpers.php import (
     is_numeric,
+    is_php_int,
     php_base64_decode,
     php_float,
     php_int,
@@ -75,6 +76,7 @@ from ..helpers.php import (
     php_trim,
     php_truthy,
 )
+from ..schema import run_walk
 from ..schema.schema import Schema
 from . import chart_part
 from ..helpers.xml import attr as xml_attr
@@ -560,9 +562,19 @@ class DocxWriter:
         # True while a footnote's blocks render: a footnote run inside one
         # renders as nothing.
         self._in_footnote = False
-        # Whether this document needs word/settings.xml: even/odd headers or a
-        # footnote. In PHP a page colour needs it too; this port has none.
+        # Whether this document needs word/settings.xml.
         self._has_settings = False
+        # The last `w:bookmarkStart` id used: unique across the body, a toc's included.
+        self._bookmark_id = 0
+        # The body's bookmarks, lower-cased name -> name: an internal link is matched
+        # ignoring case, as Word does, and written in its bookmark's spelling.
+        self._bookmark_names: dict[str, str] = {}
+        # The deepest heading level any `toc` lists, 0 without one; the headings at or
+        # above it, which get a hidden `_Toc` bookmark; and each toc's levels, by the
+        # number of the placeholder it rendered as (it lists headings after it too).
+        self._toc_levels = 0
+        self._toc_headings: list[tuple[int, str, str]] = []
+        self._toc_blocks: list[int] = []
 
     # ─── Public ──────────────────────────────────────────────────────────
 
@@ -595,6 +607,17 @@ class DocxWriter:
         self._in_footnote = False
         self._in_band = False
         self._band_rels = {}
+        self._bookmark_id = 0
+        self._bookmark_names = {}
+        for run, _, where in run_walk.all_runs(doc):
+            if where == "body" and Schema.is_bookmark_name(run.get("bookmark")):
+                self._bookmark_names.setdefault(run["bookmark"].lower(), run["bookmark"])
+        self._toc_headings = []
+        self._toc_blocks = []
+        self._toc_levels = max(
+            (_toc_levels_of(b) for b in _iter_list(doc.get("blocks")) if isinstance(b, dict) and b.get("type") == "toc"),
+            default=0,
+        )
 
         has_title = "title" in doc
         # meta.author (PHP 0.16.0) is dc:creator, beside the title in the core
@@ -849,6 +872,8 @@ class DocxWriter:
             )
             columns.append(cols)
             bodies.append(self._render_blocks(list(stretch["blocks"].values())))
+        if self._toc_blocks:
+            bodies = [_TOC_PLACEHOLDER.sub(lambda m: self._toc_xml(self._toc_blocks[int(m.group(1))]), b) for b in bodies]
 
         # Header/footer references come FIRST in w:sectPr (before w:pgSz). Every
         # stretch's own parts before any w:sectPr is written: a later stretch's even
@@ -906,7 +931,9 @@ class DocxWriter:
         background = _hex(page_spec.get("background"))
         self._has_background = background is not None
         # Footnotes are registered as the body renders, above, so they are known here.
-        self._has_settings = self._has_background or self._even_and_odd or bool(self._footnotes)
+        self._has_settings = (
+            self._has_background or self._even_and_odd or bool(self._footnotes) or bool(self._toc_blocks)
+        )
 
         return (
             xml_declaration()
@@ -1072,7 +1099,7 @@ class DocxWriter:
                 out += f'<w:r>{r_pr}<w:t xml:space="preserve">{xml_text(piece)}</w:t></w:r>'
         return out
 
-    def _field_runs(self, field: dict[str, str], open_run: str) -> str:
+    def _field_runs(self, field: dict[str, str], open_run: str, cached: str | None = None) -> str:
         """One field token as a complex field, every piece opened with
         `open_run`: begin, the instruction between single spaces, separate, the
         cached result, end. PHP `fieldRuns()`.
@@ -1081,10 +1108,13 @@ class DocxWriter:
         it does not -- never a guess, and never the clock, which would make the
         same document write different bytes: `1` for PAGE, NUMPAGES and SECTIONPAGES,
         the section's number for SECTION; the author and the title for AUTHOR and TITLE (empty
-        without one); no result run at all for DATE, TIME and FILENAME.
+        without one); no result run at all for DATE, TIME and FILENAME. A body field run
+        passes its own text as `cached`, and that is written instead.
         """
         name = field["name"]
-        if name in ("page", "pages", "sectionpages"):
+        if cached is not None:
+            result = cached
+        elif name in ("page", "pages", "sectionpages"):
             result = "1"
         elif name == "section":
             result = self._field_section
@@ -1114,14 +1144,16 @@ class DocxWriter:
         even/odd headers, footnotes).
 
         CT_Settings is a sequence: displayBackgroundShape precedes
-        evenAndOddHeaders, then footnotePr. The footnotePr names the two separator
-        footnotes, as Word itself writes it.
+        evenAndOddHeaders, then updateFields, then footnotePr. The footnotePr names the
+        two separator footnotes, as Word itself writes it. updateFields asks Word to
+        update the fields when the file opens: what fills in a toc's page numbers.
         """
         return (
             xml_declaration()
             + f'<w:settings xmlns:w="{NS_W}">'
             + ("<w:displayBackgroundShape/>" if self._has_background else "")
             + ("<w:evenAndOddHeaders/>" if self._even_and_odd else "")
+            + ('<w:updateFields w:val="true"/>' if self._toc_blocks else "")
             + (
                 '<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>'
                 if self._footnotes
@@ -1254,6 +1286,10 @@ class DocxWriter:
                 xml += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
             elif block_type == "columnBreak":
                 xml += '<w:p><w:r><w:br w:type="column"/></w:r></w:p>'
+            elif block_type == "toc":
+                # Raw markup no escaped text can contain, replaced once the body is done.
+                xml += f'<lastword:toc n="{len(self._toc_blocks)}"/>'
+                self._toc_blocks.append(_toc_levels_of(block))
             elif block_type == "hr":
                 xml += (
                     "<w:p><w:pPr><w:pBdr>"
@@ -1270,12 +1306,50 @@ class DocxWriter:
         # a section label that needed spacing or alignment had to be a bold
         # paragraph impersonating a heading -- and so appeared in no navigation
         # pane and no table of contents.
+        runs = self._render_runs(block.get("runs") or [])
+        text = php_trim(_plain_run_text(block.get("runs")))
+        if level <= self._toc_levels and text != "" and not self._in_band and not self._in_footnote:
+            name = f"_Toc{len(self._toc_headings) + 1}"
+            self._toc_headings.append((level, text, name))
+            runs = self._bookmarked(name, runs)
+        return "<w:p>" + _p_pr_xml(block, f"Heading{level}") + runs + "</w:p>"
+
+    def _bookmarked(self, name: str, xml: str) -> str:
+        self._bookmark_id += 1
         return (
-            "<w:p>"
-            + _p_pr_xml(block, f"Heading{level}")
-            + self._render_runs(block.get("runs") or [])
-            + "</w:p>"
+            f'<w:bookmarkStart w:id="{self._bookmark_id}" w:name="{xml_attr(name)}"/>'
+            f'{xml}<w:bookmarkEnd w:id="{self._bookmark_id}"/>'
         )
+
+    def _toc_xml(self, levels: int) -> str:
+        """A table of contents: one `TOC \\o "1-n" \\h \\z \\u` field, its instruction built
+        from the validated level alone. Its cached result is one paragraph per listed
+        heading, each a link to the heading's `_Toc` bookmark and indented by level; there
+        are no page numbers, because the writer does not paginate. `w:dirty` and the
+        settings' `w:updateFields` have Word rebuild it when the file opens.
+        PHP `tocXml()`."""
+        begin = (
+            '<w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r>'
+            f'<w:r><w:instrText xml:space="preserve"> TOC \\o "1-{levels}" \\h \\z \\u </w:instrText></w:r>'
+            '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+        )
+        end = '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
+        entries = [entry for entry in self._toc_headings if entry[0] <= levels]
+        if not entries:
+            return "<w:p>" + begin + end + "</w:p>"
+        xml = ""
+        for i, (level, text, name) in enumerate(entries):
+            indent = (level - 1) * 240
+            xml += (
+                '<w:p><w:pPr><w:spacing w:after="60"/>'
+                + (f'<w:ind w:left="{indent}"/>' if indent > 0 else "")
+                + "</w:pPr>"
+                + (begin if i == 0 else "")
+                + f'<w:hyperlink w:anchor="{name}" w:history="1"><w:r><w:t xml:space="preserve">{xml_text(text)}</w:t></w:r></w:hyperlink>'
+                + (end if i == len(entries) - 1 else "")
+                + "</w:p>"
+            )
+        return xml
 
     def _render_paragraph(self, block: dict[str, Any], style_override: str | None = None) -> str:
         return (
@@ -1677,7 +1751,12 @@ class DocxWriter:
                 continue
             link = run.get("link")
             run_xml = self._render_run(run)
-            if isinstance(link, str) and link != "":
+            if isinstance(link, str) and link.startswith("#") and Schema.is_bookmark_name(link[1:]):
+                # An internal link: an anchor, no relationship. Validation has checked
+                # the bookmark exists.
+                anchor = self._bookmark_names.get(link[1:].lower(), link[1:])
+                run_xml = f'<w:hyperlink w:anchor="{xml_attr(anchor)}" w:history="1">{run_xml}</w:hyperlink>'
+            elif isinstance(link, str) and link != "":
                 # RULING PENDING: documents.md §1.2 rules for Node's de-duplicated
                 # hyperlink rels -- two runs linking the same URL should share one
                 # rId. The shipped PHP engine allocates a fresh rel per
@@ -1685,15 +1764,26 @@ class DocxWriter:
                 self._rel_counter += 1
                 rid = f"rId{self._rel_counter}"
                 self._rels[rid] = {"type": "hyperlink", "target": link}
-                xml += f'<w:hyperlink r:id="{rid}">{run_xml}</w:hyperlink>'
-            else:
-                xml += run_xml
+                run_xml = f'<w:hyperlink r:id="{rid}">{run_xml}</w:hyperlink>'
+            # A bookmark spans its run, link and all; an empty run makes it a point.
+            # Body only: validation refuses one in a header, a footer or a footnote.
+            name = run.get("bookmark")
+            if Schema.is_bookmark_name(name) and not self._in_band and not self._in_footnote:
+                run_xml = self._bookmarked(name, run_xml)
+            xml += run_xml
         return xml
 
     def _render_run(self, run: dict[str, Any]) -> str:
         r_pr = self._r_pr_inner(run)
         text = php_str(run.get("text", ""))
         open_run = "<w:r>" + (f"<w:rPr>{r_pr}</w:rPr>" if r_pr != "" else "")
+
+        # A run's `field`: one allow-listed token as a live field, its text the cached
+        # result. Only a token reaches here, so the instruction is always one of ours.
+        if Schema.is_field_token(run.get("field")):
+            (token,) = Schema.split_field_tokens(run["field"])
+            if isinstance(token, dict):
+                return self._field_runs(token, open_run, text if text != "" else None)
 
         # In a `{blocks}` band the field tokens are live fields, as in a band's slots,
         # every piece in this run's formatting. In the body they are literal text.
@@ -1946,6 +2036,25 @@ def _page_spec(stretch: dict[str, Any]) -> dict[str, Any]:
     """The page object a stretch sees, or an empty one."""
     page = stretch["doc"].get("page")
     return page if isinstance(page, dict) else {}
+
+
+_TOC_PLACEHOLDER = re.compile(r'<lastword:toc n="([0-9]+)"/>')
+
+
+def _toc_levels_of(block: dict[str, Any]) -> int:
+    """A toc block's levels: its own when valid, else the default."""
+    levels = block.get("levels")
+    return levels if is_php_int(levels) and 1 <= levels <= Schema.MAX_HEADING_LEVEL else Schema.TOC_LEVELS_DEFAULT
+
+
+def _plain_run_text(runs: Any) -> str:
+    """Runs as plain text: what a toc entry shows for a heading. A footnote mark is nothing."""
+    text = "".join(
+        run["text"]
+        for run in _iter_list(runs)
+        if isinstance(run, dict) and "footnote" not in run and isinstance(run.get("text"), str)
+    )
+    return text.replace("\r\n", " ").replace("\n", " ").replace("\t", " ")
 
 
 def _nn(value: Any, default: Any) -> Any:

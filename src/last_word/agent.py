@@ -36,6 +36,7 @@ from .reader.doc_reader import DocReader
 from .reader.docx_reader import DocxReader
 from .reader.odt_reader import OdtReader
 from .reader.rtf_reader import RtfReader
+from .schema import run_walk
 from .schema.repairer import Repairer
 from .schema.schema import Schema
 from .schema.validator import Validator
@@ -179,15 +180,15 @@ def read(bytes_or_path: bytes | bytearray | str | os.PathLike[str]) -> dict[str,
 
     detected = _format.detect(data)
     if detected == _format.DOCX:
-        return DocxReader().read(data)
+        return _without_dangling_links(DocxReader().read(data))
     if detected == _format.ODT:
-        return OdtReader().read(data)
+        return _without_dangling_links(OdtReader().read(data))
     if detected == _format.RTF:
-        return RtfReader().read(data)
+        return _without_dangling_links(RtfReader().read(data))
     if detected == _format.DOC:
         # A compound file: DocReader reads a Word document and names anything
         # else (.xls, .ppt, .msg) itself, because only the container knows.
-        return DocReader().read(data)
+        return _without_dangling_links(DocReader().read(data))
     if detected == _format.UNKNOWN:
         raise UnsupportedFormatException(
             _format.UNKNOWN,
@@ -199,6 +200,42 @@ def read(bytes_or_path: bytes | bytearray | str | os.PathLike[str]) -> dict[str,
         f"This is a .{detected} file, not a word-processing document. "
         "read() reads .docx, .doc (Word 97-2003), .odt and .rtf.",
     )
+
+
+def _without_dangling_links(doc: dict[str, Any]) -> dict[str, Any]:
+    """A read document without internal links to bookmarks it does not have.
+
+    Word files link to Word's hidden bookmarks (`_Toc`, `_Ref`), to ones whose names the
+    model cannot hold, or to nothing at all; and the .odt, .rtf and .doc readers read no
+    bookmarks. Such a link keeps its text and loses its `link`, counted in
+    `unrepresented` as kind `link` (at `/blocks` for the body and footnotes, `/page` for
+    a header or footer), so what is read always validates and writes. One that names a
+    bookmark in another case is spelt as the bookmark is. PHP `withoutDanglingLinks()`.
+    """
+    names: dict[str, str] = {}
+    for run, _, where in run_walk.all_runs(doc):
+        if where == "body" and Schema.is_bookmark_name(run.get("bookmark")):
+            names.setdefault(run["bookmark"].lower(), run["bookmark"])
+    dropped: dict[str, int] = {}
+
+    def resolve(run: dict[str, Any], path: str, where: str) -> dict[str, Any]:
+        link = run.get("link")
+        if not isinstance(link, str) or not link.startswith("#"):
+            return run
+        name = names.get(run_walk.ascii_lower(link[1:]))
+        if name is not None:
+            return {**run, "link": "#" + name}
+        at = "/page" if where == "band" else "/blocks"
+        dropped[at] = dropped.get(at, 0) + 1
+        return {key: value for key, value in run.items() if key != "link"}
+
+    doc = run_walk.map_runs(doc, resolve)
+    if dropped:
+        doc["unrepresented"] = [
+            *doc.get("unrepresented", []),
+            *({"where": where, "kind": "link", "count": count} for where, count in dropped.items()),
+        ]
+    return doc
 
 
 #: PHP `Reader\FileInput::MAX_BYTES`: a path is read no further than this.
@@ -299,6 +336,16 @@ def describe(doc: dict[str, Any]) -> str:
     if counts:
         lines.append("Block types: " + ", ".join(f"{n} {t}" for t, n in counts.items()))
     lines.append(f"Words: {words}")
+
+    # Bookmarks, internal links and body fields: not counted as blocks, and what an
+    # agent editing the document must not break.
+    runs = run_walk.all_runs({**doc, "blocks": blocks})
+    bookmarks = [run["bookmark"] for run, _, where in runs if where == "body" and isinstance(run.get("bookmark"), str)]
+    links = sum(1 for run, _, _ in runs if isinstance(run.get("link"), str) and run["link"].startswith("#"))
+    fields = sum(1 for run, _, _ in runs if isinstance(run.get("field"), str))
+    if bookmarks or links > 0 or fields > 0:
+        shown = f" ({', '.join(bookmarks[:10])}{', ...' if len(bookmarks) > 10 else ''})" if bookmarks else ""
+        lines.append(f"Bookmarks: {len(bookmarks)}{shown}; internal links: {links}; fields: {fields}")
 
     # A header or footer that holds blocks -- a letterhead's logo and address -- so an
     # agent knows it is there without the JSON.

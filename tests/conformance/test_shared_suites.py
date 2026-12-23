@@ -252,8 +252,8 @@ _SHAPES_GAP = "no shape block or anchor in this port yet (PHP 0.22.0)"
 _REVISION_GAP = "no revision in this port yet (PHP 0.22.0)"
 DOC_MODEL_KNOWN_GAPS: dict[str, str] = {
     "0001-document": "no comments in this port yet (PHP 0.22.0)",
-    "0005-block-types": "no shape or toc in this port yet (PHP 0.22.0)",
-    "0006-run": "no bookmark, comments, field or revision in this port yet (PHP 0.22.0)",
+    "0005-block-types": "no shape in this port yet (PHP 0.22.0)",
+    "0006-run": "no comments or revision in this port yet (PHP 0.22.0)",
     "0007-paragraph": _REVISION_GAP,
     "0008-heading": _REVISION_GAP,
     "0009-list-item": _REVISION_GAP,

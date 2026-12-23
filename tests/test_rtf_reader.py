@@ -108,10 +108,10 @@ def test_turns_a_hyperlink_field_into_a_link_on_its_result() -> None:
     ]
 
 
-def test_keeps_a_bookmark_hyperlink_as_an_anchor() -> None:
+def test_a_bookmark_hyperlink_keeps_its_text_only_the_reader_reads_no_bookmarks() -> None:
     # RTF escapes the field switch's backslash: \\l, not \l (a control word).
     field = rb'{\field{\*\fldinst HYPERLINK \\l "intro"}{\fldrslt top}}'
-    assert rtf_blocks(field + rb"\par")[0]["runs"] == [{"text": "top", "link": "#intro"}]
+    assert rtf_blocks(field + rb"\par")[0]["runs"] == [{"text": "top"}]
 
 
 def test_keeps_another_fields_result_and_drops_its_instruction() -> None:

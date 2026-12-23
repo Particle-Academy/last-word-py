@@ -24,6 +24,8 @@ minor.
 
 - **Text columns, column breaks and continuous breaks** (PHP 0.22.0). `page.columns`, on the document's page or a break's, is `{"count": 3, "space": 12, "separator": true}` or, unequal, `{"count": 2, "widths": [312, 138], "space": 18}` (Word's `w:cols`). `pageBreak.page.start` is `"nextPage"` or `"continuous"`: the columns change on the same page. A `{"type": "columnBreak"}` block moves on to the next column. They must fit the text width of their page, to the twip. `validate()` refuses with a `code` on the error (`columns_too_wide`, `column_break_nested`, ...), `validate_and_repair()` makes them the nearest that fit and drops no text, and `describe()` adds a `Columns:` line. Tables, charts and images in columns are laid out against the narrowest one. `Schema.column_geometry()` and `Schema.columns_fit()` resolve them for a viewer. A document without columns writes the same bytes. See AGENTS.md "Columns".
 
+- **Bookmarks, internal links, live fields in body text and a table of contents** (PHP 0.22.0). A run's `bookmark` names the place it marks, and `"link": "#name"` jumps to it. A run's `field` is one token (`{page}`, `{date:d MMMM yyyy}`, ...) written as a live Word field, its `text` the value shown until Word updates it. A `{"type": "toc", "levels": 3}` block is a table of contents that Word fills in when the file opens. All four read back to the same model. `validate()` refuses a repeated bookmark and a link to a missing one (`bookmark_unknown`); `validate_and_repair()` drops the name or the link and keeps the text. `describe()` adds a `Bookmarks:` line. A document using none of them writes the same bytes. See AGENTS.md.
+
 ### Changed
 
 - **`validate()` lists `title` and `meta` errors before `defaultFont`, `defaultSize` and `page` ones**, the order PHP has always used. Only the order of the list changes. **Consumer action:** none, unless you compared the list positionally.
@@ -46,6 +48,9 @@ minor.
   and count, and `describe()` lists it.
 
 - **BREAKING: `read()` returns columns and continuous section breaks instead of dropping them.** `w:cols` of two or more is `page.columns`, where it used to be a `layout-not-preserved` report. A continuous section is `{"type": "pageBreak", "page": {"start": "continuous", ...}}`, where there used to be no break. A column break in a body paragraph of a section with columns splits the paragraph around a `columnBreak` block; elsewhere it still reads as a newline, now reported. **To do:** if you treat every `pageBreak` as a new page, check `page["start"]`: `"continuous"` is not one. If you switch on block types, accept `columnBreak`.
+
+- **BREAKING: a link to `"#name"` must name a bookmark in the document.** `validate()` used to accept any string, and the file then pointed at nothing. Now it is refused, and `read()` returns such a link as plain text, counted in `unrepresented` as kind `link`, from `.docx`, `.odt`, `.rtf` and `.doc` alike. **To do:** put `"bookmark": "name"` on the run to jump to, or let `validate_and_repair()` drop the link.
+- **BREAKING: `read()` returns body fields and tables of contents as such.** A PAGE, NUMPAGES, DATE, AUTHOR ... field in body text is a run with `field`, where it used to be merged into the text around it, and a TOC is one `toc` block, where it used to be its cached entries as paragraphs. Bookmarks appear on runs. **To do:** if you compare or join runs, expect a paragraph with a field to have more of them; if you switch on block types, accept `toc`.
 
 ### Fixed
 

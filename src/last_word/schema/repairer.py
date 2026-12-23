@@ -38,6 +38,7 @@ from ..helpers.php import (
     php_truthy,
 )
 from ..helpers.chart import label as chart_label
+from . import run_walk
 from .schema import Schema
 from .validator import _HEX6, _IMAGE_SRC, Validator, is_meta_object
 
@@ -82,7 +83,65 @@ class Repairer:
             out["page"] = self._repair_page(out["page"], "page")
         self._repair_columns_fit(out)
 
-        return {"doc": out, "notes": self._notes}
+        return {"doc": self._repair_bookmarks(out), "notes": self._notes}
+
+    def _repair_bookmarks(self, doc: dict[str, Any]) -> dict[str, Any]:
+        """The document-wide half of bookmarks and internal links, once every run is
+        repaired: past `Schema.MAX_TOCS` a toc is dropped; a bookmark whose name is taken
+        or that is past `Schema.MAX_BOOKMARKS` loses its name; an internal link to no
+        bookmark loses its link and keeps its text. PHP `repairBookmarks()`."""
+        tocs = 0
+        kept: list[Any] = []
+        for i, block in enumerate(doc["blocks"]):
+            if block.get("type") == "toc":
+                tocs += 1
+                if tocs > Schema.MAX_TOCS:
+                    self._note(f"blocks[{i}]", f"dropped a toc: a document holds at most {Schema.MAX_TOCS}")
+                    continue
+            kept.append(block)
+        doc = {**doc, "blocks": kept}
+
+        seen: dict[str, str] = {}
+
+        def names(run: dict[str, Any], path: str, where: str) -> dict[str, Any]:
+            name = run.get("bookmark")
+            if where != "body" or not Schema.is_bookmark_name(name):
+                return run
+            key = name.lower()
+            if key in seen:
+                self._note(f"{path}.bookmark", f'dropped bookmark "{name}": the name is already used at {seen[key]}')
+            elif len(seen) >= Schema.MAX_BOOKMARKS:
+                self._note(f"{path}.bookmark", f"dropped a bookmark: a document holds at most {Schema.MAX_BOOKMARKS}")
+            else:
+                seen[key] = path
+                return run
+            return {k: v for k, v in run.items() if k != "bookmark"}
+
+        def links(run: dict[str, Any], path: str, where: str) -> dict[str, Any]:
+            link = run.get("link")
+            if isinstance(link, str) and link.startswith("#") and run_walk.ascii_lower(link[1:]) not in seen:
+                self._note(f"{path}.link", f'dropped the link to "{link}": no bookmark of that name; the text stays')
+                return {k: v for k, v in run.items() if k != "link"}
+            return run
+
+        return run_walk.map_runs(run_walk.map_runs(doc, names), links)
+
+    def _repair_toc(self, block: dict[str, Any], path: str) -> dict[str, Any] | None:
+        """A table of contents: `levels` coerced and clamped to 1-6 (dropped when it is
+        not a number); one nested in a quote or a table cell is dropped."""
+        if self._context == "body" and re.fullmatch(r"blocks\[[0-9]+\]", path) is None:
+            self._note(path, "dropped a toc: it goes at the top level of the body, not in a quote or a table cell")
+            return None
+        if "levels" not in block:
+            return {"type": "toc"}
+        levels = block["levels"]
+        if not is_php_int(levels) and not (is_numeric(levels) and php_int(levels) == php_float(levels)):
+            self._note(f"{path}.levels", "dropped toc levels that are not a whole number")
+            return {"type": "toc"}
+        clamped = max(1, min(Schema.MAX_HEADING_LEVEL, php_int(levels)))
+        if type(levels) is not int or clamped != levels:
+            self._note(f"{path}.levels", f"set toc levels {php_str(levels)} to {clamped}")
+        return {"type": "toc", "levels": clamped}
 
     def _repair_columns_shape(self, columns: Any, path: str) -> dict[str, Any] | None:
         """A `columns` value's shape: not an object, or no usable count, and it goes (None);
@@ -320,6 +379,8 @@ class Repairer:
             return self._repair_chart(block, path)
         if block_type == "pageBreak":
             return self._repair_page_break(block, path)
+        if block_type == "toc":
+            return self._repair_toc(block, path)
         if block_type == "columnBreak":
             # One in a stretch with a single column goes in `_repair_columns_fit()`.
             if self._context != "body" or re.fullmatch(r"blocks\[[0-9]+\]", path) is None:
@@ -635,6 +696,31 @@ class Repairer:
             if run.get("link") is not None and not isinstance(run["link"], str):
                 del run["link"]
                 self._note(f"{run_path}.link", "dropped non-string link")
+            if "bookmark" in run:
+                name = run["bookmark"]
+                if self._context != "body":
+                    del run["bookmark"]
+                    holder = {"band": "header or footer", "textbox": "text box"}.get(self._context, "footnote")
+                    self._note(f"{run_path}.bookmark", f"dropped a bookmark: a {holder} cannot hold one")
+                elif not Schema.is_bookmark_name(name) or name.startswith(Schema.BOOKMARK_RESERVED_PREFIX):
+                    del run["bookmark"]
+                    self._note(
+                        f"{run_path}.bookmark",
+                        "dropped a bookmark whose name is not a letter, then letters, digits or _, "
+                        "at most 40 characters (or is reserved)",
+                    )
+            if "field" in run:
+                field = run.pop("field")
+                if not Schema.is_field_token(field):
+                    self._note(f"{run_path}.field", "dropped a field that is not exactly one field token; the text stays")
+                elif self._context == "band":
+                    run["text"] = field
+                    self._note(
+                        f"{run_path}.field",
+                        "moved the field into the text as its token: a header or footer takes the token in its text",
+                    )
+                else:
+                    run["field"] = field
             out.append(run)
 
         return out
@@ -649,6 +735,10 @@ class Repairer:
         already this method's own copy.
         """
         note = run.pop("footnote")
+        for key in ("bookmark", "field"):
+            if key in run:
+                del run[key]
+                self._note(f"{path}.{key}", f"dropped {key} from a footnote mark")
         out: list[dict[str, Any]] = []
         if is_scalar(run.get("text")) and php_str(run["text"]) != "":
             run["text"] = php_str(run["text"])

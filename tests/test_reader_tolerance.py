@@ -75,7 +75,7 @@ def test_reads_a_hand_built_document_with_outline_headings_and_unknown_elements(
         {"type": "heading", "level": 1, "runs": [{"text": "Chapter"}]},
         {"type": "heading", "level": 6, "runs": [{"text": "Deep heading"}]},
         {"type": "paragraph", "runs": [{"text": "Wrapped paragraph"}]},
-        {"type": "paragraph", "runs": [{"text": "Plain 1 text"}]},
+        {"type": "paragraph", "runs": [{"text": "Plain "}, {"text": "1", "field": "{page}"}, {"text": " text"}]},
     ]
 
 
