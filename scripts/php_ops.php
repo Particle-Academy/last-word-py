@@ -24,6 +24,7 @@ declare(strict_types=1);
  *                                                  depth past json_decode's 512
  *                                                  never has to cross the pipe
  *   {"fn": "opSchema"}                          -> {"schema": {...}, "json": "<json_encode of it>"}
+ *   {"fn": "jsonSchema"}                        -> {"schema": {...}}
  *   {"fn": "hunks", "a": [...], "b": [...]}     -> {"hunks": [...]}
  *   {"fn": "version"}                           -> {"version": Agent::version()}
  *   {"fn": "validate", "doc": {...}}            -> {"errors": [...]}
@@ -107,6 +108,7 @@ foreach ($calls as $call) {
                 'schema' => \LastWord\Agent::opSchema(),
                 'json' => json_encode(\LastWord\Agent::opSchema(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
             ],
+            'jsonSchema' => ['schema' => \LastWord\Agent::jsonSchema()],
             'hunks' => ['hunks' => \LastWord\Ops\DocDiff::hunks($call['a'], $call['b'])],
             'version' => ['version' => \LastWord\Agent::version()],
             'validate' => ['errors' => \LastWord\Agent::validate($call['doc'])],

@@ -194,7 +194,7 @@ BODIES = {
     "half a move": p(rng("moveFrom", "m", el("moveFrom", t("a"))) + t("b")),
     "a move that changed": p(rng("moveFrom", "m", el("moveFrom", t("a")))) + p(rng("moveTo", "m", el("moveTo", t("b")))),
     "formatting": p(t("a", RPR.format(el("rPrChange", "<w:rPr><w:i/><w:sz w:val=\"30\"/></w:rPr>"))) + t("b", RPR.format(el("rPrChange", "<w:rPr/>"))) + t("c", RPR.format(el("rPrChange")))),
-    "paragraph formatting": p(t("a"), f'<w:jc w:val="center"/>{el("pPrChange", "<w:pPr><w:jc w:val=\"right\"/><w:spacing w:before=\"120\"/></w:pPr>")}') + p(t("b"), el("pPrChange", '<w:pPr><w:pStyle w:val="Heading1"/><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr>')) + p(t("c"), el("pPrChange")),
+    "paragraph formatting": p(t("a"), '<w:jc w:val="center"/>' + el("pPrChange", '<w:pPr><w:jc w:val="right"/><w:spacing w:before="120"/></w:pPr>')) + p(t("b"), el("pPrChange", '<w:pPr><w:pStyle w:val="Heading1"/><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr>')) + p(t("c"), el("pPrChange")),
     "marks": p(t("a"), f"<w:rPr>{el('ins')}</w:rPr>") + p(t("b"), f"<w:rPr>{el('ins')}{el('del')}{el('rPrChange', '<w:rPr/>')}</w:rPr>") + p(t("c"), f"<w:rPr>{el('moveTo')}</w:rPr>") + p(t("d"), f"<w:rPr>{el('moveFrom')}</w:rPr>") + p(t("e"), f"<w:rPr>{el('ins')}{el('moveTo')}</w:rPr>"),
     "a deleted mark joins the next": p(t("a "), GONE) + p(t("b"), '<w:jc w:val="center"/>') + p(el("del", d("c")), GONE) + CELL.format(tbl="", row="", cell=""),
     "a deleted mark at the end": p(t("a")) + p(el("del", d("c")), GONE),

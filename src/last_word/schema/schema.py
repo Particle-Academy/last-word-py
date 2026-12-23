@@ -100,7 +100,7 @@ class Schema:
 
     #: The narrowest a column may be, in points. This package's rule, not Word's: it is
     #: what makes "the columns fit the page" a check a count can fail.
-    MIN_COLUMN_WIDTH = 18.0
+    MIN_COLUMN_WIDTH = 18
 
     #: The gap between columns when `columns.space` does not say: Word's half inch.
     COLUMN_SPACE_DEFAULT = 36.0

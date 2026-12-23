@@ -21,6 +21,9 @@ The cases:
   on WHICH item moved;
 - one entry moved in each kind of nested list;
 - the other branches of the algorithm, named;
+- documents holding each construct of PHP 0.17.0 to 0.22.0 (columns, bookmarks, fields and
+  a toc, comments, tracked changes, shapes, mixed pages, block letterheads), each diffed
+  against each other, against an edit of itself, and through `equivalent`;
 - the reducer on ops no diff emits;
 - `same` at PHP's depth limit, `equivalent` pairs, the op schema byte for byte,
   and seeded `hunks` from a two-letter alphabet, where nearly every step is a tie.
@@ -29,6 +32,7 @@ The cases:
 from __future__ import annotations
 
 import copy
+import itertools
 import json
 import random
 import re
@@ -520,6 +524,40 @@ def _same_pairs() -> dict[str, tuple[Any, Any, list[int]]]:
     }
 
 
+def _construct_docs() -> dict[str, dict[str, Any]]:
+    """A valid document per newer construct, each beside the same two paragraphs."""
+
+    def doc(*blocks: dict[str, Any], **top: Any) -> dict[str, Any]:
+        return {**top, "blocks": [p("red"), *blocks, p("blue")]}
+
+    def said(**run: Any) -> dict[str, Any]:
+        return {"type": "paragraph", "runs": [{"text": "green", **run}]}
+
+    author = {"author": "Ann", "date": "2026-01-02T03:04:05Z"}
+    box = {"type": "shape", "widthPx": 120, "heightPx": 48, "geometry": "ellipse", "fill": "#FFEE00"}
+    return {
+        "columns": doc({"type": "columnBreak"}, page={"columns": {"count": 2, "space": 18, "separator": True}}),
+        "a continuous stretch": doc({"type": "pageBreak", "page": {"start": "continuous", "columns": {"count": 3}}}),
+        "a bookmark, a link to it and a toc": doc(
+            {"type": "toc", "levels": 2},
+            {"type": "heading", "level": 1, "runs": [{"text": "Terms", "bookmark": "terms"}]},
+            said(link="#terms"),
+        ),
+        "a body field": doc(said(field="{page}")),
+        "a comment with a reply": doc(
+            said(comments=["1"]),
+            comments=[{"id": "1", **author, "text": "Why?", "done": True}, {"id": "2", "replyTo": "1", "author": "Bo", "text": "Because."}],
+        ),
+        "tracked changes": doc(
+            said(revision={"insert": {"id": "1", **author}}),
+            said(revision={"delete": {"id": "2", **author}}),
+        ),
+        "a text box": doc({**box, "anchor": {"horizontal": {"offset": 12.5}, "vertical": {"offset": 6}, "wrap": "square"}, "blocks": [p("inside")]}),
+        "a shape": doc(box),
+        "a block letterhead": doc(page={"header": {"blocks": [p("ACME")]}, "firstHeader": {"blocks": []}}),
+    }
+
+
 # --------------------------------------------------------------------------
 # The batch
 # --------------------------------------------------------------------------
@@ -567,6 +605,17 @@ def _build_cases() -> list[tuple[str, dict[str, Any], Callable[[], Any]]]:
         diff_case(f"{name} (forward)", a, b)
         diff_case(f"{name} (reverse)", b, a)
 
+    constructs = _construct_docs()
+    for (name, a), (other, b) in itertools.permutations(constructs.items(), 2):
+        diff_case(f"{name} -> {other}", a, b)
+    for name, a in constructs.items():
+        b = copy.deepcopy(a)
+        for changed in b["blocks"][1:-1]:
+            changed["align" if "runs" in changed else "alt"] = "right"
+        b["blocks"].insert(0, b["blocks"].pop())
+        diff_case(f"{name}, edited (forward)", a, b)
+        diff_case(f"{name}, edited (reverse)", b, a)
+
     for name, (doc, ops) in _reducer_cases().items():
         doc_json, ops_json = _as_json(doc), _as_json(ops)
         cases.append((
@@ -582,7 +631,7 @@ def _build_cases() -> list[tuple[str, dict[str, Any], Callable[[], Any]]]:
             lambda d=doc_json, o=ops_json: last_word.reduce_with_report(d, o),
         ))
 
-    for name, (a, b) in _equivalent_pairs().items():
+    for name, (a, b) in [*_equivalent_pairs().items(), *((f"{name}, saved", (one, _saved(one))) for name, one in constructs.items())]:
         a_json, b_json = _as_json(a), _as_json(b)
         cases.append((
             f"equivalent: {name}",
@@ -694,6 +743,26 @@ def test_the_op_schema_is_byte_identical(php_results: list[dict[str, Any]]) -> N
     index = next(i for i, (case_id, _, _) in enumerate(CASES) if case_id == "opSchema")
     assert json.dumps(last_word.op_schema(), ensure_ascii=False, separators=(",", ":")) == php_results[index]["json"]
     assert len(DocOpSchema.TYPES) == 18
+
+
+def test_the_construct_documents_are_valid() -> None:
+    assert {name: last_word.validate(doc) for name, doc in _construct_docs().items()} == {name: [] for name in _construct_docs()}
+
+
+def test_the_json_schema_is_php_s(php_oracle) -> None:
+    """What a model is told it may emit. Less `portable`, which this port has not got, and
+    with PHP's em dashes as this port writes them; branch order is not compared."""
+
+    def compared(schema: dict[str, Any]) -> dict[str, Any]:
+        text = json.dumps(schema, ensure_ascii=False).replace("\u2014", "--").replace("#/$defs/blockOrPortable", "#/$defs/block")
+        out = json.loads(text)
+        for name in [name for name in out["$defs"] if "portable" in name.lower()]:
+            del out["$defs"][name]
+        blocks = out["$defs"]["block"]["oneOf"]
+        out["$defs"]["block"]["oneOf"] = {json.dumps(one["properties"]["type"]): one for one in blocks}
+        return out
+
+    assert compared(last_word.json_schema()) == compared(php_oracle.php_ops([{"fn": "jsonSchema"}])[0]["schema"])
 
 
 def test_the_seeded_cases_compare_alignments_not_fallbacks(php_results: list[dict[str, Any]]) -> None:
