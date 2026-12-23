@@ -198,6 +198,7 @@ peers' (`.ai/knowledge/last-word-spec.md`, and `documents.md` §5.4 for 9–11):
 | `test_shapes.py` | `shape` blocks, text boxes and `anchor`; DrawingML, VML and `mc:AlternateContent` from other producers, against PHP |
 | `test_columns.py` | text columns, column breaks and continuous breaks: every public function and other producers' `w:cols` against PHP |
 | `test_page_decoration.py` | `page.background` / `page.border`, every public function compared with PHP's through `tests/_model_parity.py` |
+| `test_cost.py` | time and memory of hostile files and documents: the work runs in a Python of its own, stopped at a limit |
 | `test_page_geometry.py` | `page.margins.header` / `.footer` and `Schema.page_margins()`, case for case with PHP's `PageGeometryTest` |
 | `test_cross_read.py` | a frozen Node-written `.docx` read back |
 | `test_legacy_formats.py` | `.doc` / `.odt` / `.rtf` read as the `.docx` does, held to the PHP read (`tests/data/formats/report.read.json`) as JSON text; refusals by name; the hostile-input guards on files `tests/legacy_files.py` builds |
@@ -235,6 +236,27 @@ and `test_agent_guide_covers_the_api.py` fails on an exported Agent function it
 never names. Release checklist:
 
 - [ ] guide reviewed against this release's CHANGELOG
+
+## Where reading differs from PHP
+
+Everything the writer writes is byte-identical. What `read()` returns for these files
+from other producers is not the same as the PHP package's, in the version this port was
+last compared with (0.23.0). Each is on purpose or harmless; `_model_parity` reports them
+if a test table holds such a file.
+
+| In the file | Here |
+| --- | --- |
+| `mc:AlternateContent` in a paragraph that also holds a table of contents | reads as anywhere else: the choice when it is understood |
+| an empty simple field first in a paragraph, before a table of contents | is kept as a field run with no text |
+| text after a simple field that wraps only a table of contents | stands alone, with no empty run of that field before it |
+| a field with an empty result inside a deleted passage | is kept as a field run with no text, with `preserve_tracked_changes`; the change is counted |
+| a bookmark that is a point beside a table of contents | is kept, in a paragraph of its own |
+| a column break in a header | is counted at `/page/header` |
+| footnotes shown or read more than once | the `count` of `tracked-change`, `format-approximated`, `link`, `shape` and `structure-not-recovered` can differ |
+| a header, footnote or chart shown in several places | may be one shared object |
+
+`validate()` also refuses an empty list as the `borders` of a tracked change's old
+formatting: here `[]` is not an object.
 
 ## Known non-fixpoints
 

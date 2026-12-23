@@ -89,6 +89,8 @@ minor.
 
 - **BREAKING: `read()` returns `shape` blocks for a .docx file's text boxes and shapes**, where it used to drop them in silence, their text included. What the model cannot hold is counted in `unrepresented` (`format-approximated`, `layout-not-preserved`, `shape`, `nested-block`). **To do:** if you switch on block types, accept `shape`; if you only want the text, put each shape's `blocks` in its place. A file read before lost its text box text, so read the original again.
 
+- **A link target is written once in each part.** The body, each header or footer and the footnotes hold one relationship for each distinct target, with the id given at its first use there, however many runs link to it. A document that links to one place twice therefore writes different bytes for the same content, and later relationship ids in that part move down; it reads back the same. **Consumer action:** none, unless you compare or hash the files `to_bytes()` writes: record new hashes for documents that use a link more than once in a part.
+
 - **An image `src` starting `image:` is now a named image.** One naming no registered image
   is refused with `code: "image_unknown"` (it was the general bad-`src` error before), and
   `validate_and_repair()` keeps the block instead of dropping it, so the result stays
@@ -110,6 +112,8 @@ minor.
 
 - **A footnote mark is kept** inside a `w:fldSimple` (it stands after the field), in a paragraph that holds nothing else but a picture or a page break, and in a text box the model does not keep, whose footnotes follow its text. The mark of a footnote whose text is all deleted goes with it. **Consumer action:** none.
 
+- **A table of contents inside a simple field is read once.** Where a `w:fldSimple` wraps one, `read()` gave an empty run of that field on either side of the `toc` block. Text beside it in the same field still reads as that field. **Consumer action:** none.
+
 - **A colour with a line break after it is refused.** `"#FF0000\n"` used to pass `validate()`. **Consumer action:** none, unless you send one.
 
 - A picture whose base64 leaves its padding off is written, as PHP writes it, instead of
@@ -124,7 +128,7 @@ minor.
 
 - **BREAKING: an XML part nested past 257 elements deep is refused.** Each element is counted as it opens, so a `word/document.xml` past the limit makes `read()` raise `RuntimeError`; the same goes for every other part, `[Content_Types].xml` included. The `.odt` reader already had this limit. **Consumer action:** none; no real file nests that deep.
 
-- **What a file costs to read is in proportion to what it holds.** A file of a few KB could take a gigabyte of memory: text under nested elements is now read once instead of once a level, and a header many sections change to, a footnote many marks name, a chart or a picture shown many times is held once. Wide tables with merged cells and long runs of deleted paragraph marks no longer take time with the square of their number. **Consumer action:** a header, footnote or chart shown in several places may be one object in the model `read()` returns; `copy.deepcopy()` it before you change one place only (or edit with `reduce()`, which does).
+- **What a file or a document repeats is worked on once.** Reading: text under nested elements is read once and not once a level; a header many sections show, a footnote many marks name, a chart, a picture and a link target are each held once; headers are compared by their pictures' digests; a field's instruction is read at its first separator only. Writing: a header is searched for `{section}` once, a picture's size is read once and a named image is encoded once. Measured with Python 3.13 on one Windows machine: 300 headers that show one picture of 15.9 MB read in 0.2 s; a header that shows a 4 MB picture 101 times reads in 0.04 s and is written in 0.1 s, the process at 57 MB at most; a header and a footer of 20,000 paragraphs each, kept by 1,000 sections, read in 1.8 s and are written in 1.8 s; a link target of 100 KB on 2,000 runs is written in 0.03 s; a 2 MB field instruction with 8,000 separators reads in 0.1 s; a table 16,000 columns wide with every other cell merged down is written in 0.5 s. `tests/test_cost.py` runs work of these kinds, each stopped at a time limit. **Consumer action:** a header, footnote or chart shown in several places may be one object in the model `read()` returns; `copy.deepcopy()` it before you change one place only (or edit with `reduce()`, which does).
 
 - **BREAKING: one document repeats at most 20 MB of headers, footers, footnotes and charts.** The first showing is free, and each one after it counts the size of its copy in the model, as compact JSON without image data. Past the limit a page keeps the header it has, a mark or a drawing is left out, and each is counted in `unrepresented` (`layout-not-preserved`, `structure-not-recovered`, `chart`). A header a section inherits unchanged costs nothing. The new option `read(raw, max_repeated_bytes=...)`, on `from_bytes()` too, sets another limit; anything but a whole number above 0 raises `ValueError`. **Consumer action:** none for ordinary documents, a letterhead on every page of a long one included. Raise the option if `unrepresented` shows a file you trust went past it.
 

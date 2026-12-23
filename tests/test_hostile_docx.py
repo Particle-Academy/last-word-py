@@ -22,6 +22,7 @@ import pytest
 import last_word
 from last_word.schema import comments as comment_rules
 from last_word.schema import nesting
+from tests import _model_parity
 from tests._files import NS, docx, part, with_parts
 
 KEEP = {"preserve_tracked_changes": True}
@@ -628,16 +629,6 @@ def test_a_vertical_tab_or_a_form_feed_between_two_words_becomes_a_space(text: s
     assert back["blocks"][2]["alt"].replace("\n", " ") == kept.replace("\n", " ")
 
 
-def test_parting_words_takes_time_in_proportion_to_the_text() -> None:
-    from last_word.helpers import xml
-
-    started = time.perf_counter()
-    assert xml.allowed("a" + "\x0b" * 100_000) == "a"
-    assert xml.allowed("\x0c" * 100_000 + "a") == "a"
-    assert xml.allowed("a\x0b" * 200_000 + "a") == "a " * 200_000 + "a"
-    assert time.perf_counter() - started < 5
-
-
 # ---------------- footnotes, shapes, sections and tables of contents ----------------
 
 
@@ -734,6 +725,16 @@ def test_a_comment_beside_a_table_of_contents_is_kept(about: str, after: bool) -
     assert [block["type"] for block in doc["blocks"]] == (["toc", "paragraph"] if after else ["paragraph", "toc"])
     assert len(doc["comments"]) == 1 and "unrepresented" not in doc
     assert last_word.read(last_word.to_bytes(doc))["blocks"] == doc["blocks"]
+
+
+@pytest.mark.parametrize(("before", "after"), [("", ""), ("before ", ""), ("", " after"), ("before ", " after")])
+def test_a_table_of_contents_inside_a_simple_field_is_read_once(before: str, after: str) -> None:
+    inner = "".join((t(before) if before else "", field("TOC", t("cached")), t(after) if after else ""))
+    raw = docx(p(f'<w:fldSimple w:instr="AUTHOR">{inner}</w:fldSimple>'))
+    around = [[{"type": "paragraph", "runs": [{"text": text, "field": "{author}"}]}] if text else [] for text in (before, after)]
+    doc = sound(raw)
+    assert doc["blocks"] == [*around[0], {"type": "toc"}, *around[1]] and "unrepresented" not in doc
+    _model_parity.assert_files_read_alike({"toc": raw})
 
 
 def test_text_after_a_table_of_contents_that_ends_in_a_later_paragraph_is_kept() -> None:

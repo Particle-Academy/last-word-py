@@ -54,9 +54,9 @@ Block -> OOXML mapping:
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import io
-import json
 import math
 import os
 import re
@@ -516,6 +516,23 @@ def _span(runs: list[dict[str, Any]], i: int, continues: Callable[[dict[str, Any
     return end
 
 
+def _shows_section(band: Any) -> bool:
+    """Whether a band has a `{section}` token in any of its text. The data of a picture is not
+    text, and may be megabytes."""
+    stack = [band]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, str):
+            if "{section}" in value:
+                return True
+        elif isinstance(value, dict):
+            picture = value.get("type") == "image"
+            stack.extend(inner for key, inner in value.items() if not (picture and key == "src"))
+        elif isinstance(value, (list, tuple)):
+            stack.extend(value)
+    return False
+
+
 def _move_key(kind: str | None, entry: dict[str, Any]) -> tuple[str, str] | None:
     return (kind, entry["name"]) if kind in ("moveFrom", "moveTo") and isinstance(entry.get("name"), str) else None
 
@@ -529,7 +546,8 @@ def _layout_rows(rows: list[dict[str, Any]]) -> tuple[list[list[dict[str, Any]]]
     that is short is a malformed table Word repairs by shifting everything left.
     So the covered rows get a synthesised `w:vMerge` continuation here.
     """
-    pending: dict[int, dict[str, Any]] = {}
+    pending: dict[int, dict[str, Any]] = {}  # column -> the merge still owed rows there
+    owed: list[int] = []  # those columns, in order
     laid: list[list[dict[str, Any]]] = []
     col_count = 1
 
@@ -538,10 +556,14 @@ def _layout_rows(rows: list[dict[str, Any]]) -> tuple[list[list[dict[str, Any]]]
         line: list[dict[str, Any]] = []
         col = 0
         nxt = 0
+        # The columns whose merge starts or ends in this row. The row has passed them, so
+        # `owed` can wait for its end.
+        started: list[int] = []
+        ended: list[int] = []
 
         while True:
             held = pending.get(col)
-            if held is not None and held["rows"] > 0:
+            if held is not None:
                 # A continuation carries the origin's shading and nothing else:
                 # without the fill the merged block renders striped, and with
                 # the origin's borders it would draw a rule straight through
@@ -555,6 +577,9 @@ def _layout_rows(rows: list[dict[str, Any]]) -> tuple[list[list[dict[str, Any]]]
                     }
                 )
                 held["rows"] -= 1
+                if held["rows"] == 0:
+                    del pending[col]
+                    ended.append(col)
                 col += held["span"]
                 continue
 
@@ -573,19 +598,24 @@ def _layout_rows(rows: list[dict[str, Any]]) -> tuple[list[list[dict[str, Any]]]
                 )
                 if row_span > 1:
                     pending[col] = {"rows": row_span - 1, "span": span, "shading": cell.get("shading")}
+                    started.append(col)
                 col += span
                 continue
 
             # Nothing authored left -- but a merge started further right still
             # owes this row a continuation.
-            ahead = None
-            for at, held2 in pending.items():
-                if at > col and held2["rows"] > 0 and (ahead is None or at < ahead):
-                    ahead = at
-            if ahead is None:
+            ahead = bisect.bisect_right(owed, col)
+            if ahead == len(owed):
                 break
-            col = ahead
+            col = owed[ahead]
 
+        if len(started) + len(ended) > 32:
+            owed = sorted(pending)
+        else:
+            for at in ended:
+                del owed[bisect.bisect_left(owed, at)]
+            for at in started:
+                bisect.insort(owed, at)
         col_count = max(col_count, col)
         laid.append(line)
 
@@ -605,10 +635,12 @@ class DocxWriter:
         self._drawing_id_offset = 0
         # Relationships beyond styles(rId1) + numbering(rId2), keyed by rId.
         self._rels: dict[str, dict[str, str]] = {}
+        self._link_ids: dict[str, str] = {}  # each link target's relationship, in the part being written
         # Media files queued for the archive, keyed by archive path.
         self._media_files: dict[str, bytes] = {}
         # ...the part each picture was stored as, by its data URL and by its bytes.
         self._media_of: dict[str, str] = {}
+        self._media_size: dict[str, dict[str, int] | None] = {}  # its pixel size, by part
         self._media_by_digest: dict[tuple[str, bytes], str] = {}
         self._rel_counter = 2
         self._image_counter = 0
@@ -634,6 +666,8 @@ class DocxWriter:
         self._in_band = False
         self._field_section = "1"
         self._band_part_at: dict[str, str] = {}
+        # Whether the band set at each origin has a `{section}` token.
+        self._shows_section: dict[str, bool] = {}
         self._blank_part: dict[str, str] = {}
         self._next_part: dict[str, int] = {}
         self._even_and_odd = False
@@ -651,6 +685,7 @@ class DocxWriter:
         # word/footnotes.xml's OWN relationships (its links and images),
         # written as word/_rels/footnotes.xml.rels.
         self._footnote_rels: dict[str, dict[str, str]] = {}
+        self._footnote_link_ids: dict[str, str] = {}
         self._footnote_rel_counter = 0
         # True while a footnote's blocks render: a footnote run inside one
         # renders as nothing.
@@ -698,8 +733,10 @@ class DocxWriter:
     def to_bytes(self, doc: dict[str, Any]) -> bytes:
         """Build the DOCX archive and return its bytes."""
         self._rels = {}
+        self._link_ids = {}
         self._media_files = {}
         self._media_of = {}
+        self._media_size = {}
         self._media_by_digest = {}
         # rId1 = styles, rId2 = numbering, rId3 = the template's theme when there is one.
         themed = self._template is not None and self._template.theme is not None
@@ -712,6 +749,7 @@ class DocxWriter:
         self._ordered_list_count = 0
         self._footnotes = {}
         self._footnote_rels = {}
+        self._footnote_link_ids = {}
         self._footnote_rel_counter = 0
         self._in_footnote = False
         self._in_band = False
@@ -1060,6 +1098,7 @@ class DocxWriter:
         self._bands = {}
         self._template_kinds = []
         self._band_part_at = {}
+        self._shows_section = {}
         self._blank_part = {}
         self._next_part = {"header": _LATER_PART_NUMBER, "footer": _LATER_PART_NUMBER}
         own: list[dict[str, dict[str, str]]] = []
@@ -1182,7 +1221,9 @@ class DocxWriter:
         at that width. A band with a `{section}` token shares with nothing: its cached
         result is its number. PHP `bandPart()`.
         """
-        at = f"{origin}|{self._content_width}" + (f"|{k}" if "{section}" in json.dumps(spec) else "")
+        if origin not in self._shows_section:
+            self._shows_section[origin] = _shows_section(spec)
+        at = f"{origin}|{self._content_width}" + (f"|{k}" if self._shows_section[origin] else "")
         if k > 0 and at in self._band_part_at:
             return self._band_part_at[at]
         name = f"{kind}{n if k == 0 else self._next_part[kind]}"
@@ -1266,15 +1307,15 @@ class DocxWriter:
         register in `word/_rels/{name}.xml.rels`. Media share the document's counter,
         so no media name or drawing id repeats in the package. PHP `blocksBandXml()`.
         """
-        rels, counter = self._rels, self._rel_counter
-        self._rels, self._rel_counter = {}, 0
+        rels, counter, links = self._rels, self._rel_counter, self._link_ids
+        self._rels, self._rel_counter, self._link_ids = {}, 0, {}
         self._in_band = True
         try:
             content = self._render_blocks(blocks)
         finally:
             self._band_rels[name] = self._rels
             self._in_band = False
-            self._rels, self._rel_counter = rels, counter
+            self._rels, self._rel_counter, self._link_ids = rels, counter, links
         # A block container must end in a paragraph, as a table cell must.
         if not content.endswith(("</w:p>", "<w:p/>")):
             content += "<w:p/>"
@@ -1407,14 +1448,14 @@ class DocxWriter:
         if self._in_band or self._in_footnote or not blocks:
             return ""
 
-        rels, counter = self._rels, self._rel_counter
-        self._rels, self._rel_counter = self._footnote_rels, self._footnote_rel_counter
+        rels, counter, links = self._rels, self._rel_counter, self._link_ids
+        self._rels, self._rel_counter, self._link_ids = self._footnote_rels, self._footnote_rel_counter, self._footnote_link_ids
         self._in_footnote = True
         try:
             content = self._render_blocks(blocks, "FootnoteText")
         finally:
             self._footnote_rels, self._footnote_rel_counter = self._rels, self._rel_counter
-            self._rels, self._rel_counter = rels, counter
+            self._rels, self._rel_counter, self._link_ids = rels, counter, links
             self._in_footnote = False
         if content == "":
             return ""
@@ -1780,9 +1821,9 @@ class DocxWriter:
             + "</w:sdtContent></w:sdt>"
         )
 
-    def _stored_image(self, src: str) -> tuple[str, bytes] | None:
-        """A picture's media part, named as a relationship target, and its bytes, or None for
-        an unusable `src`. Each distinct picture is decoded, held and written once, under the
+    def _stored_image(self, src: str) -> str | None:
+        """A picture's media part, named as a relationship target, or None for an unusable
+        `src`. Each distinct picture is decoded, measured, held and written once, under the
         number of the first drawing that shows it."""
         media = self._media_of.get(src)
         if media is None:
@@ -1792,9 +1833,11 @@ class DocxWriter:
             ext, raw = parsed
             digest = (ext, hashlib.sha256(raw).digest())
             media = self._media_by_digest.setdefault(digest, f"media/image{self._image_counter + 1}.{ext}")
-            self._media_files.setdefault("word/" + media, raw)
+            if media not in self._media_size:
+                self._media_files["word/" + media] = raw
+                self._media_size[media] = image_size.sniff(raw)
             self._media_of[src] = media
-        return media, self._media_files["word/" + media]
+        return media
 
     def _render_image(self, block: dict[str, Any]) -> str:
         src = php_str(block.get("src", ""))
@@ -1814,13 +1857,13 @@ class DocxWriter:
             )
         self._image_counter += 1
         n = self._image_counter
-        media, raw = parsed
+        media = parsed
 
         self._rel_counter += 1
         rid = f"rId{self._rel_counter}"
         self._rels[rid] = {"type": "image", "target": media}
 
-        cx, cy = self._compute_extents(block, raw)
+        cx, cy = self._compute_extents(block, self._media_size[media])
 
         alt = php_str(block.get("alt", ""))
         descr = f' descr="{xml_attr(alt)}"' if alt != "" else ""
@@ -1960,8 +2003,8 @@ class DocxWriter:
         return ext, raw
 
     @staticmethod
-    def _compute_extents(block: dict[str, Any], raw: bytes) -> tuple[int, int]:
-        """Drawing extents in EMU.
+    def _compute_extents(block: dict[str, Any], sniffed: dict[str, int] | None) -> tuple[int, int]:
+        """Drawing extents in EMU, `sniffed` being the picture's own size.
 
         Explicit widthPx/heightPx wins; a one-sided value keeps the sniffed
         aspect; otherwise the intrinsic pixel dimensions. Width capped at 6.5in.
@@ -1969,7 +2012,6 @@ class DocxWriter:
         w = php_float(block["widthPx"]) if is_numeric(block.get("widthPx")) else None
         h = php_float(block["heightPx"]) if is_numeric(block.get("heightPx")) else None
 
-        sniffed = image_size.sniff(raw)
         aspect = (
             sniffed["height"] / sniffed["width"]
             if sniffed is not None and sniffed["width"] > 0
@@ -2050,14 +2092,12 @@ class DocxWriter:
             # Validation has checked the bookmark exists.
             anchor = self._bookmark_names.get(link[1:].lower(), link[1:])
             return f'<w:hyperlink w:anchor="{xml_attr(anchor)}" w:history="1">{xml}</w:hyperlink>'
-        # RULING PENDING: documents.md §1.2 rules for Node's de-duplicated
-        # hyperlink rels -- two runs linking the same URL should share one
-        # rId. The shipped PHP engine allocates a fresh rel per
-        # occurrence and this port follows it; both are valid OOXML.
-        self._rel_counter += 1
-        rid = f"rId{self._rel_counter}"
-        self._rels[rid] = {"type": "hyperlink", "target": link}
-        return f'<w:hyperlink r:id="{rid}">{xml}</w:hyperlink>'
+        # One relationship for each target in a part, numbered at its first use there.
+        if link not in self._link_ids:
+            self._rel_counter += 1
+            self._link_ids[link] = f"rId{self._rel_counter}"
+            self._rels[self._link_ids[link]] = {"type": "hyperlink", "target": link}
+        return f'<w:hyperlink r:id="{self._link_ids[link]}">{xml}</w:hyperlink>'
 
     # ─── Tracked changes ─────────────────────────────────────────────────
     #

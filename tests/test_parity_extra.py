@@ -63,10 +63,10 @@ def test_the_extra_table_actually_reaches_the_paths_it_claims(php_oracle) -> Non
     assert '<w:ilvl w:val="5"/>' in parts["deepNesting"]["word/document.xml"]
     assert '<w:ilvl w:val="6"/>' not in parts["deepNesting"]["word/document.xml"]
 
-    # A rel per link occurrence, escaped in the rels part.
+    # A rel per link target, escaped in the rels part.
     rels = parts["repeatedLinks"]["word/_rels/document.xml.rels"]
     assert rels.count('Type="http://schemas.openxmlformats.org/officeDocument/2006/'
-                      'relationships/hyperlink"') == 4
+                      'relationships/hyperlink"') == 3
     assert "&amp;r=2" in rels
     assert "&apos;" in rels and "&quot;" in rels
 

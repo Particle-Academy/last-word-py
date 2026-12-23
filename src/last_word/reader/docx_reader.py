@@ -587,6 +587,8 @@ class DocxReader:
         self._nested_seen = False
         self._nesting_notes: set[str] = set()
         self._pictures: dict[str, str] = {}
+        # ...and the digest of each of those data URLs, by its `id()`: they live as long as this.
+        self._picture_digests: dict[int, str] = {}
         self._digests: dict[str, bytes] = {}
         self._reset_notes()
         # True while a footnote's blocks are read: a reference inside one is ignored.
@@ -654,6 +656,7 @@ class DocxReader:
         self._nested_seen = False
         self._nesting_notes = set()
         self._pictures = {}
+        self._picture_digests = {}
         self._digests = {}
         self._in_band = False
         self._band_cache = {}
@@ -936,9 +939,26 @@ class DocxReader:
         return self._band_cache[name]
 
     def _one_band(self, band: dict[str, Any]) -> dict[str, Any]:
-        """The one object that stands for this band and every band equal to it."""
-        digest = hashlib.sha256(json.dumps(band, sort_keys=True).encode()).digest()
-        return self._bands.setdefault(digest, band)
+        """The one object that stands for this band and every band equal to it. A picture is
+        told by its digest, taken once for each part: its data may be megabytes."""
+        out: list[str] = []
+        stack: list[Any] = [band]
+        while stack:
+            value = stack.pop()
+            if isinstance(value, dict):
+                out.append(f"{{{len(value)}")
+                for key in sorted(value):
+                    inner = value[key]
+                    picture = self._picture_digests.get(id(inner)) if key == "src" and value.get("type") == "image" else None
+                    # As an object no value of the model is: a picture never equals a text.
+                    stack.append(inner if picture is None else {"": picture})
+                    stack.append(key)
+            elif isinstance(value, list):
+                out.append(f"[{len(value)}")
+                stack.extend(value)
+            else:
+                out.append(json.dumps(value))
+        return self._bands.setdefault(hashlib.sha256("\n".join(out).encode()).digest(), band)
 
     def _parse_band_part(self, name: str, key: str) -> dict[str, Any] | None:
         """One header or footer part as a band, or None. What one line can hold -- a
@@ -1885,12 +1905,14 @@ class DocxReader:
 
     def _cut_at(self, p: ET.Element, at: ET.Element, before: bool) -> ET.Element | None:
         """The part of a paragraph before (or after) `at`, whatever elements `at` is inside of:
-        each of those is cut too, and keeps its properties. The rest are the paragraph's own
+        each of those is cut too, and keeps its properties, but a simple field with no text on
+        this side is left out: it would be a second field. The rest are the paragraph's own
         elements, so what is known about them (a run's comments) still holds."""
         path = _path_to(p, at)
         if path is None:
             return None
         out: ET.Element | None = None
+        inside: list[ET.Element] = []
         for k in range(len(path) - 2, -1, -1):
             whole, through = path[k], path[k + 1]
             part = ET.Element(whole.tag, dict(whole.attrib))
@@ -1898,12 +1920,13 @@ class DocxReader:
             for child in whole:
                 if child is through:
                     passed = True
-                    if out is not None:
-                        part.append(out)
+                    part.extend(inside)
                 elif passed != before or _local(child.tag) in ("pPr", "rPr"):
                     part.append(child)
             if self._comments is not None:
                 self._comments.part_of(part, whole)
+            bare = _local(whole.tag) == "fldSimple" and not any(_local(el.tag) == "t" and el.text for el in part.iter())
+            inside = [child for child in part if _local(child.tag) not in ("pPr", "rPr")] if bare else [part]
             out = part
         return out
 
@@ -2747,6 +2770,7 @@ class DocxReader:
 
         if target not in self._pictures:
             self._pictures[target] = f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
+            self._picture_digests[id(self._pictures[target])] = hashlib.sha256(self._pictures[target].encode()).hexdigest()
         image: dict[str, Any] = {"type": "image", "src": self._pictures[target]}
 
         extent = _first_descendant_by_name(drawing, "extent")
@@ -3362,6 +3386,8 @@ def _body_field(node: ET.Element, state: dict[str, Any]) -> dict[str, Any] | Non
     if top is None:
         return None
     if kind == "separate":
+        if top["separated"]:
+            return None  # its instruction has been read
         top["separated"] = True
         token = _field_token("".join(top["instr"]))
         if token != "" and all(f["separated"] and f["token"] is None for f in fields[:-1]):

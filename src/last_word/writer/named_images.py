@@ -45,6 +45,7 @@ class NamedImages:
 
     def __init__(self, images: dict[str, dict[str, Any]]) -> None:
         self._images = images
+        self._urls: dict[str, str] = {}
 
     @classmethod
     def from_options(cls, images: Any, image_limits: Any = None) -> NamedImages | None:
@@ -88,11 +89,18 @@ class NamedImages:
             key: value if key == "option" else self._walk(value, f"{path}.{key}" if path else str(key)) for key, value in node.items()
         }
 
+    def _url(self, name: str) -> str:
+        """A registered image as a data URL: one string, however many blocks place it."""
+        if name not in self._urls:
+            image = self._images[name]
+            self._urls[name] = f"data:image/{image['type']};base64," + base64.b64encode(image["bytes"]).decode("ascii")
+        return self._urls[name]
+
     def _placed(self, node: dict[str, Any], name: str, path: str) -> dict[str, Any]:
         image = self._images.get(name)
         if image is None:
             raise SchemaException("Document names an image that is not registered.", [unknown_error(f"{path}.src", name, self.names())])
-        node = {**node, "src": f"data:image/{image['type']};base64," + base64.b64encode(image["bytes"]).decode("ascii")}
+        node = {**node, "src": self._url(name)}
         sized = "widthPx" in node or "heightPx" in node
         for key in ("widthPx", "heightPx", "alt"):
             if key in image and key not in node and (key == "alt" or not sized):
