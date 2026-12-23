@@ -24,7 +24,7 @@ from tests import _oracle
 from tests._model_parity import assert_parity
 
 FIXTURE = Path(__file__).parent / "data" / "named-images.json"
-FIXTURE_SHA256 = "fdeebc4e1fca2c53d89a54bf4c98fbe95d1656cabc354d2a03803b44428679c6"
+FIXTURE_SHA256 = "9a897c6e2367fb66a20945e921d2f619f66eef835b501a362b41f21cf5fa9092"
 SHARED: dict[str, Any] = json.loads(FIXTURE.read_text("utf-8"))
 IMAGES = SHARED["images"]
 LETTER = SHARED["cases"]["letterhead"]["doc"]
@@ -54,7 +54,7 @@ def test_the_fixture_is_the_shared_one():
 def test_every_part_is_the_one_the_shared_hashes_say(name: str):
     case = SHARED["cases"][name]
     before = copy.deepcopy(case["doc"])
-    parts = _oracle.per_drawing(_oracle.parts(last_word.to_bytes(case["doc"], images=IMAGES)))
+    parts = _oracle.parts(last_word.to_bytes(case["doc"], images=IMAGES))
     assert sorted(parts) == case["partNames"]
     assert {part: hashlib.sha256(parts[part]).hexdigest() for part in case["parts"]} == case["parts"]
     assert case["doc"] == before

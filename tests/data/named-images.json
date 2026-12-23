@@ -76,20 +76,16 @@
                 "word/document.xml",
                 "word/media/image1.jpeg",
                 "word/media/image2.png",
-                "word/media/image3.jpeg",
-                "word/media/image4.png",
                 "word/numbering.xml",
                 "word/styles.xml"
             ],
             "parts": {
                 "_rels/.rels": "9beb76fbdf4defb1ef084bd8b1d2aa8b7454ff7f209de4b9cab01c347d19eec1",
                 "docProps/core.xml": "c65f1ef995eb956a381a282497fd5c98622b0c4141234af084f46027660e7894",
-                "word/_rels/document.xml.rels": "d1fd2dcf30d3ee98f4f65e0db2e9c1d14243b77db3f5bcfdc19a0448ce8d19cc",
+                "word/_rels/document.xml.rels": "3537a0add945803bc95235282b0ac5545d028c3c03ff5f6d820ec5b5c1e2952a",
                 "word/document.xml": "ad0cc317c02036e7ae91bcd38ca17f60f70e80f7bd4bc6cf0463088050778180",
                 "word/media/image1.jpeg": "eb58a327493ec2a5ff85818f264fcfc1820a87b984acf80b2ea44f9d59fb797f",
-                "word/media/image2.png": "5659bf4ce74325097ca1326c008d83ca952d5487e60183ed8a858ffe7c0d118a",
-                "word/media/image3.jpeg": "eb58a327493ec2a5ff85818f264fcfc1820a87b984acf80b2ea44f9d59fb797f",
-                "word/media/image4.png": "5659bf4ce74325097ca1326c008d83ca952d5487e60183ed8a858ffe7c0d118a"
+                "word/media/image2.png": "5659bf4ce74325097ca1326c008d83ca952d5487e60183ed8a858ffe7c0d118a"
             }
         },
         "letterhead": {
@@ -421,7 +417,6 @@
                 "word/footer1.xml",
                 "word/footnotes.xml",
                 "word/media/image1.jpeg",
-                "word/media/image2.jpeg",
                 "word/numbering.xml",
                 "word/settings.xml",
                 "word/styles.xml"
@@ -430,13 +425,12 @@
                 "_rels/.rels": "9beb76fbdf4defb1ef084bd8b1d2aa8b7454ff7f209de4b9cab01c347d19eec1",
                 "docProps/core.xml": "6883e1d51b76f0e7f98a3058e8e4885d24027f624ef3079a5a069bca556c4469",
                 "word/_rels/document.xml.rels": "1b229e40ad36f50377a267f05ddc02c813702b2a1ec3c94b1617bb1834d16885",
-                "word/_rels/footer1.xml.rels": "30421dfe344e83dce705c73f48e5b6860cd128704a94b2c3eae26863f515e315",
+                "word/_rels/footer1.xml.rels": "40bdbff95fdd66589154205bb12bb8bff94492c2fd6e6a4d89075f189e20cacb",
                 "word/_rels/footnotes.xml.rels": "40bdbff95fdd66589154205bb12bb8bff94492c2fd6e6a4d89075f189e20cacb",
                 "word/document.xml": "0766207e671e0a9d6a60937b4ac0069fa2830edf8cb553ab277238fffd3bdbac",
                 "word/footer1.xml": "0213861404c65a315961162fc1e71bff7243a5f6f71c3db8c2a29b66f090090c",
                 "word/footnotes.xml": "6e70cecdcc62df6835a13e74592f02e274c5e1ec907aa8b5a886ccc9e9bffac1",
                 "word/media/image1.jpeg": "eb58a327493ec2a5ff85818f264fcfc1820a87b984acf80b2ea44f9d59fb797f",
-                "word/media/image2.jpeg": "eb58a327493ec2a5ff85818f264fcfc1820a87b984acf80b2ea44f9d59fb797f",
                 "word/settings.xml": "b51e1439a61013e50dbeb3f8dd5cf49385a954aa85ccdde855c5bf52619dc911"
             }
         }

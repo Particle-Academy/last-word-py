@@ -29,8 +29,8 @@ pytestmark = pytest.mark.parity
 def test_emits_the_same_ooxml_parts(php_oracle, name: str) -> None:
     payload = EXTRA_DOCS[name]
 
-    php_parts = php_oracle.per_drawing(php_oracle.parts(php_oracle.php_to_bytes(payload)))
-    py_parts = php_oracle.per_drawing(php_oracle.parts(to_bytes(payload)))
+    php_parts = php_oracle.parts(php_oracle.php_to_bytes(payload))
+    py_parts = php_oracle.parts(to_bytes(payload))
 
     assert sorted(py_parts) == sorted(php_parts), "the two runtimes wrote different part sets"
 
