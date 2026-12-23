@@ -186,6 +186,7 @@ peers' (`.ai/knowledge/last-word-spec.md`, and `documents.md` §5.4 for 9–11):
 | `test_bands_parity_php.py` | the same constructs part for part against the PHP writer, plus digests pinning that nothing written before 0.9.0 moved (PHP's own 0.15.0 goldens, which this port's 0.8.0 matched) |
 | `test_mixed_page_refusal.py` | near-miss keys on a break and top-level `sections` refused, case for case with PHP's `MixedPageRefusalTest` |
 | `test_mixed_pages.py` | `pageBreak.page`: the sections written, parts per text width, the read mapping and the fixpoint, case for case with PHP's `MixedPagesTest`, and every part byte-identical to the PHP writer; `tests/data/formats/two-sections.*` is PHP's own read of a real two-section file |
+| `test_page_decoration.py` | `page.background` / `page.border`, every public function compared with PHP's through `tests/_model_parity.py` |
 | `test_page_geometry.py` | `page.margins.header` / `.footer` and `Schema.page_margins()`, case for case with PHP's `PageGeometryTest` |
 | `test_cross_read.py` | a frozen Node-written `.docx` read back |
 | `test_legacy_formats.py` | `.doc` / `.odt` / `.rtf` read as the `.docx` does, held to the PHP read (`tests/data/formats/report.read.json`) as JSON text; refusals by name; the hostile-input guards on files `tests/legacy_files.py` builds |
@@ -199,6 +200,12 @@ peers' (`.ai/knowledge/last-word-spec.md`, and `documents.md` §5.4 for 9–11):
 | `test_doc_ops_report.py` | `reduce_with_report`: each skip's code and message, and that its document is `reduce()`'s, case for case with PHP's `DocOpsReportTest` |
 | `test_doc_ops_parity_php.py` | the same ops, key order and int/float included, as PHP's `Agent::diff` / `reduce` over one batched `scripts/php_ops.php` run |
 | `tests/conformance/` | the shared `fancy-conformance` fixture tables |
+
+**A new model feature is proved with `tests/_model_parity.py`.** Its
+`assert_parity(docs)` runs each document through both engines and compares the
+validation errors, the repair, `describe`, `to_markdown`, every part written and the
+model read back; `assert_files_read_alike(files)` does it for files neither engine
+wrote. Put the hostile and the invalid documents in the same table as the good ones.
 
 `tests/fixtures.py` owns `DOCS` (ported verbatim from the Node suite — do not
 "improve" an entry), `EXTRA_DOCS` (this port's additions) and `normalize_doc`

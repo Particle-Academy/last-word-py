@@ -25,12 +25,15 @@ PHP_TRIM_CHARS = " \t\n\r\0\x0b"
 # is_numeric()'s grammar as of PHP 8: leading AND trailing whitespace allowed,
 # decimal or hex-free exponent forms, no bare "." and no lone sign.
 _NUMERIC_RE = re.compile(
-    r"^[ \t\n\r\v\f]*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[ \t\n\r\v\f]*$"
+    r"^[ \t\n\r\v\f]*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[ \t\n\r\v\f]*$",
+    re.ASCII,
 )
 
 
 def php_round(value: float) -> float:
     """PHP's `round()`: half away from zero, not half to even."""
+    if not math.isfinite(value):
+        return value
     if value >= 0:
         return math.floor(value + 0.5)
     return math.ceil(value - 0.5)
@@ -38,7 +41,8 @@ def php_round(value: float) -> float:
 
 def php_int_round(value: float) -> int:
     """`(int) round($value)` -- the exact shape the PHP writer/reader use."""
-    return int(php_round(value))
+    rounded = php_round(value)
+    return int(rounded) if math.isfinite(rounded) else 0
 
 
 def php_truthy(value: Any) -> bool:
@@ -78,9 +82,21 @@ def php_float(value: Any) -> float:
     if isinstance(value, (int, float)):
         return float(value)
     if isinstance(value, str):
-        match = re.match(r"^[ \t\n\r\v\f]*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", value)
+        match = re.match(r"^[ \t\n\r\v\f]*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", value, re.ASCII)
         return float(match.group(0)) if match else 0.0
     return 0.0
+
+
+def php_int(value: Any) -> int:
+    """PHP's `(int)` cast for a numeric string or number, saturating as PHP does.
+
+    `int(float("1e999"))` raises where PHP answers PHP_INT_MAX, so an attribute in
+    an untrusted file must come through here and never through a bare `int()`.
+    """
+    number = php_float(value)
+    if math.isnan(number):
+        return 0
+    return int(max(-(2.0**63), min(2.0**63 - 1024, number)))
 
 
 def php_str(value: Any) -> str:

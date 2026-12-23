@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..helpers import chart as chart_model
-from ..helpers.php import is_numeric, php_float, php_str, php_truthy
+from ..helpers.php import is_numeric, php_int, php_str, php_truthy
 
 #: Characters backslash-escaped in plain text. Backslash goes FIRST or the
 #: escapes added by the later replacements get escaped in turn.
@@ -53,7 +53,7 @@ class ToMarkdown:
         block_type = block.get("type")
         if block_type == "heading":
             raw = block.get("level")
-            level = int(php_float(raw)) if is_numeric(raw) else 1
+            level = php_int(raw) if is_numeric(raw) else 1
             return "#" * max(1, min(6, level)) + " " + self._inline(block.get("runs") or [])
         if block_type == "paragraph":
             return self._inline(block.get("runs") or [])

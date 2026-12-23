@@ -50,6 +50,16 @@ class Schema:
 
     PAGE_SIZES: tuple[str, ...] = ("letter", "legal", "a4")
 
+    #: Page sizes in points, portrait (fine-print's numbers; the writer uses the twip equivalents).
+    PAGE_POINTS: ClassVar[dict[str, tuple[float, float]]] = {
+        "letter": (612.0, 792.0),
+        "legal": (612.0, 1008.0),
+        "a4": (595.28, 841.89),
+    }
+
+    #: Points from the page edge to the outside of a page frame, by default (fine-print's).
+    PAGE_FRAME_INSET = 24.0
+
     #: Block types a footnote's `blocks` refuse, at any depth: a page break means
     #: nothing at the foot of a page, and a chart's parts are wired to the body.
     #: A footnote inside a footnote is refused too (Word has no such thing).
@@ -419,6 +429,47 @@ class Schema:
                                 "The footer of even pages; footer is then the odd pages'. Without it "
                                 "the footer is on even pages too."
                             ),
+                        },
+                        "background": {
+                            **hex_color,
+                            "description": (
+                                "Page colour on every page, under everything else, e.g. \"#FDFAF3\". White (none) "
+                                "by default. Word shows it on screen and prints it only when \"Print background "
+                                "colors\" is on."
+                            ),
+                        },
+                        "border": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "description": (
+                                "A frame around every page, measured from the page edge, so it is the same "
+                                "whatever the page holds (a certificate border). e.g. {\"style\": \"double\", "
+                                "\"width\": 6, \"color\": \"#B08D57\", \"inset\": 18}. Margins are separate: keep "
+                                "them wider than inset + width so text clears the frame."
+                            ),
+                            "properties": {
+                                "style": {
+                                    "enum": list(Schema.BORDER_STYLES),
+                                    "description": (
+                                        "single by default; double draws two rules with a gap, each a third of "
+                                        "the width; none draws nothing."
+                                    ),
+                                },
+                                "width": {
+                                    "type": "number",
+                                    "exclusiveMinimum": 0,
+                                    "description": (
+                                        "Points, the whole frame (both rules and the gap, for double). 0.5 by "
+                                        "default. Word draws at most 12pt per rule."
+                                    ),
+                                },
+                                "color": {**hex_color, "description": "Black by default."},
+                                "inset": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "description": "Points from the page edge to the outside of the frame. 24 by default.",
+                                },
+                            },
                         },
                     }
         blocks: dict[str, Any] = {
@@ -823,6 +874,46 @@ class Schema:
                 continue
             out[key] = value
         return out
+
+    @staticmethod
+    def page_size(doc: Any) -> tuple[float, float]:
+        """Page width and height in points, after orientation. PHP `Schema::pageSize()`."""
+        page = doc.get("page") if isinstance(doc, dict) else None
+        page = page if isinstance(page, dict) else {}
+        size = page.get("size").lower() if isinstance(page.get("size"), str) else "letter"
+        w, h = Schema.PAGE_POINTS.get(size, Schema.PAGE_POINTS["letter"])
+        return (h, w) if page.get("orientation") == "landscape" else (w, h)
+
+    @staticmethod
+    def page_frame(doc: Any) -> dict[str, Any] | None:
+        """The page frame with its defaults filled in, or None when there is none
+        (absent, or style "none"). Values that would not validate fall back to their
+        defaults; the validator is what refuses them. PHP `Schema::pageFrame()`."""
+        page = doc.get("page") if isinstance(doc, dict) else None
+        border = page.get("border") if isinstance(page, dict) else None
+        if not isinstance(border, (dict, list)):
+            return None
+        b = border if isinstance(border, dict) else {}
+        style = b.get("style") if b.get("style") in Schema.BORDER_STYLES else "single"
+        if style == "none":
+            return None
+        width, inset, color = b.get("width"), b.get("inset"), b.get("color")
+        return {
+            "style": style,
+            "width": float(width) if Schema.is_finite_number(width) and width > 0 else 0.5,
+            "color": color if isinstance(color, str) and re.match(r"^#[0-9A-Fa-f]{6}$", color) else "#000000",
+            "inset": float(inset) if Schema.is_finite_number(inset) and inset >= 0 else Schema.PAGE_FRAME_INSET,
+        }
+
+    @staticmethod
+    def is_finite_number(value: Any) -> bool:
+        """Whether a value is a finite number: an int or a float, not a bool or a numeric string."""
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            return False
+        try:
+            return math.isfinite(float(value))
+        except OverflowError:
+            return False
 
     @staticmethod
     def page_margins(doc: Any) -> dict[str, float]:

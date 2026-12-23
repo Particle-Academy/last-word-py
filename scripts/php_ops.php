@@ -26,6 +26,15 @@ declare(strict_types=1);
  *   {"fn": "opSchema"}                          -> {"schema": {...}, "json": "<json_encode of it>"}
  *   {"fn": "hunks", "a": [...], "b": [...]}     -> {"hunks": [...]}
  *   {"fn": "version"}                           -> {"version": Agent::version()}
+ *   {"fn": "validate", "doc": {...}}            -> {"errors": [...]}
+ *   {"fn": "repair", "doc": {...}}              -> {"result": validateAndRepair(doc)}
+ *   {"fn": "describe", "doc": {...}}            -> {"text": "..."}
+ *   {"fn": "toMarkdown", "doc": {...}}          -> {"text": "..."}
+ *   {"fn": "write", "doc": {...}, "options": {...}}
+ *                                               -> {"base64": the .docx, "read": what
+ *                                                  read(it, options) gives}, or
+ *                                                  {"schemaErrors": [...]} when refused
+ *   {"fn": "read", "base64": "...", "options": {...}} -> the document
  *
  * One process for the whole batch, because each PHP start costs more than the
  * call. A call that throws reports `{"error": class, "message": ...}` instead of
@@ -98,6 +107,20 @@ foreach ($calls as $call) {
             ],
             'hunks' => ['hunks' => \LastWord\Ops\DocDiff::hunks($call['a'], $call['b'])],
             'version' => ['version' => \LastWord\Agent::version()],
+            'validate' => ['errors' => \LastWord\Agent::validate($call['doc'])],
+            'repair' => ['result' => \LastWord\Agent::validateAndRepair($call['doc'])],
+            'describe' => ['text' => \LastWord\Agent::describe($call['doc'])],
+            'toMarkdown' => ['text' => \LastWord\Agent::toMarkdown($call['doc'])],
+            'write' => (static function () use ($call): array {
+                try {
+                    $bytes = \LastWord\Agent::toBytes($call['doc']);
+                } catch (\LastWord\Exceptions\SchemaException $e) {
+                    return ['schemaErrors' => $e->errors];
+                }
+
+                return ['base64' => base64_encode($bytes), 'read' => \LastWord\Agent::read($bytes, $call['options'] ?? [])];
+            })(),
+            'read' => \LastWord\Agent::read((string) base64_decode($call['base64'], true), $call['options'] ?? []),
         };
     } catch (\Throwable $e) {
         $results[] = ['error' => get_class($e), 'message' => $e->getMessage()];

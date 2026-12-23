@@ -29,6 +29,7 @@ from ..helpers.php import (
     is_numeric,
     is_scalar,
     php_float,
+    php_int,
     php_str,
     php_truthy,
 )
@@ -71,8 +72,28 @@ class Repairer:
             self._note("blocks", 'defaulted missing/invalid "blocks" to []')
 
         out["blocks"] = self._repair_blocks(out["blocks"], "blocks")
+        if isinstance(out.get("page"), dict):
+            out["page"] = self._repair_page(out["page"], "page")
 
         return {"doc": out, "notes": self._notes}
+
+    def _repair_page(self, page: dict[str, Any], at: str) -> dict[str, Any]:
+        """A page object, the document's or a break's. Returns a copy; never edits it."""
+        return self._repair_page_decoration(dict(page), at)
+
+    def _repair_page_decoration(self, page: dict[str, Any], at: str) -> dict[str, Any]:
+        """A page colour or frame that does not validate is removed with a note: a
+        document without its frame is better than no document, and guessing a colour
+        or a frame is not repair. PHP `repairPageDecoration()`."""
+        for key in ("background", "border"):
+            if key not in page:
+                continue
+            probe = {"page": {k: v for k, v in page.items() if k in ("size", "orientation", key)}, "blocks": []}
+            bad = [e for e in Validator().validate(probe) if e["path"].startswith("page." + key)]
+            if bad:
+                del page[key]
+                self._note(f"{at}.{key}", f"removed an invalid page {key}: " + bad[0]["message"])
+        return page
 
     def _repair_meta(self, doc: dict[str, Any]) -> dict[str, Any]:
         """`meta` (PHP 0.16.0 `repairMeta()`): `meta.title` moves to the top-level
@@ -188,12 +209,12 @@ class Repairer:
         if isinstance(page, dict) and "background" in page:
             page = {key: value for key, value in page.items() if key != "background"}
             self._note(f"{path}.page.background", "removed background from the break: a document has one page colour")
-        return {"type": "pageBreak", "page": page}
+        return {"type": "pageBreak", "page": self._repair_page(page, f"{path}.page") if isinstance(page, dict) else page}
 
     def _repair_heading(self, block: dict[str, Any], path: str) -> dict[str, Any]:
         level = block.get("level", 1)
         if not isinstance(level, int) or isinstance(level, bool):
-            level = int(float(level)) if is_numeric(level) else 1
+            level = php_int(level) if is_numeric(level) else 1
             self._note(f"{path}.level", "coerced heading level to an integer")
         clamped = max(1, min(Schema.MAX_HEADING_LEVEL, level))
         if clamped != level:

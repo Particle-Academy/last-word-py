@@ -66,7 +66,7 @@ from typing import Any
 
 from ..helpers import chart as chart_model
 from ..helpers import image_size
-from ..helpers.php import is_numeric, php_float, php_int_round, php_str, php_trim, php_truthy
+from ..helpers.php import is_numeric, php_float, php_int, php_int_round, php_str, php_trim, php_truthy
 from ..schema.schema import Schema
 from . import chart_part
 from ..helpers.xml import attr as xml_attr
@@ -244,6 +244,33 @@ def _margins_xml(wrapper: str, sides: Any) -> str:
     return "" if inner == "" else f"<w:{wrapper}>{inner}</w:{wrapper}>"
 
 
+#: The most space Word allows between a page border and what it is measured from, in points.
+_PAGE_BORDER_MAX_SPACE = 31
+
+
+def _page_borders_xml(doc: dict[str, Any], page: dict[str, Any]) -> str:
+    """`w:pgBorders` for a page frame, or "". PHP `pageBordersXml()`.
+
+    An inset Word can measure from the page edge (up to 31pt) is; a deeper one is
+    measured from the text, as the margin less the inset and width, per edge. A
+    frame Word cannot place exactly (a rule over 12pt, or a gap to the text over
+    31pt) is drawn at Word's nearest.
+    """
+    frame = Schema.page_frame(doc)
+    if frame is None:
+        return ""
+    rule = frame["width"] / 3 if frame["style"] == "double" else frame["width"]
+    sz = max(2, min(96, php_int_round(rule * 8)))
+    color = frame["color"][1:].upper()
+    from_page = frame["inset"] <= _PAGE_BORDER_MAX_SPACE
+    edges = ""
+    for edge in ("top", "left", "bottom", "right"):
+        space = frame["inset"] if from_page else page[edge] / 20 - frame["inset"] - frame["width"]
+        space = max(0, min(_PAGE_BORDER_MAX_SPACE, php_int_round(space)))
+        edges += f'<w:{edge} w:val="{frame["style"]}" w:sz="{sz}" w:space="{space}" w:color="{color}"/>'
+    return f'<w:pgBorders w:offsetFrom="{"page" if from_page else "text"}">{edges}</w:pgBorders>'
+
+
 def page_geometry(page: Any) -> dict[str, Any]:
     """Page size, margins and the header / footer distances, in twips.
 
@@ -403,7 +430,7 @@ def _layout_rows(rows: list[dict[str, Any]]) -> tuple[list[list[dict[str, Any]]]
                 cell = authored[nxt]
                 nxt += 1
                 span = Schema.col_span(cell.get("colSpan"))
-                row_span = max(1, int(php_float(cell.get("rowSpan"))) if is_numeric(cell.get("rowSpan")) else 1)
+                row_span = max(1, php_int(cell.get("rowSpan")) if is_numeric(cell.get("rowSpan")) else 1)
                 line.append(
                     {
                         "cell": cell,
@@ -464,6 +491,7 @@ class DocxWriter:
         self._blank_part: dict[str, str] = {}
         self._next_part: dict[str, int] = {}
         self._even_and_odd = False
+        self._has_background = False
         # The cached results an AUTHOR / TITLE field gets: `meta.author` and
         # the document `title`, or "".
         self._field_author = ""
@@ -796,8 +824,9 @@ class DocxWriter:
                 f'<w:pgMar w:top="{page["top"]}" w:right="{page["right"]}" '
                 f'w:bottom="{page["bottom"]}" w:left="{page["left"]}" '
                 f'w:header="{page["header"]}" w:footer="{page["footer"]}" w:gutter="0"/>'
-                # CT_SectPr is a sequence: titlePg comes after pgMar (and PHP's
-                # pgBorders, which this port does not write).
+                # CT_SectPr is a sequence: pgBorders follows pgMar (and paperSrc),
+                # and titlePg comes after both.
+                + _page_borders_xml(stretch["doc"], page)
                 + ("<w:titlePg/>" if title_pg[k] else "")
                 + "</w:sectPr>"
             )
@@ -807,8 +836,14 @@ class DocxWriter:
                 # A last section with nothing in it still needs a paragraph to be a page.
                 body += ("<w:p/>" if k > 0 and bodies[k] == "" else bodies[k]) + sect_pr
 
+        # The page colour is the document's first child, before the body. Word and
+        # LibreOffice show it only when settings carry w:displayBackgroundShape, so a
+        # settings part is written with it.
+        page_spec = doc.get("page") if isinstance(doc.get("page"), dict) else {}
+        background = _hex(page_spec.get("background"))
+        self._has_background = background is not None
         # Footnotes are registered as the body renders, above, so they are known here.
-        self._has_settings = self._even_and_odd or bool(self._footnotes)
+        self._has_settings = self._has_background or self._even_and_odd or bool(self._footnotes)
 
         return (
             xml_declaration()
@@ -818,6 +853,7 @@ class DocxWriter:
             + f' xmlns:wp="{NS_WP}"'
             + f' xmlns:a="{NS_A}"'
             + f' xmlns:pic="{NS_PIC}">'
+            + (f'<w:background w:color="{background}"/>' if background is not None else "")
             + "<w:body>"
             + body
             + "</w:body>"
@@ -974,16 +1010,17 @@ class DocxWriter:
         )
 
     def _build_settings(self) -> str:
-        """The settings part, written only when something needs it (even/odd
-        headers, footnotes).
+        """The settings part, written only when something needs it (a page colour,
+        even/odd headers, footnotes).
 
-        CT_Settings is a sequence; PHP writes displayBackgroundShape (which this
-        port does not have), then evenAndOddHeaders, then footnotePr. The
-        footnotePr names the two separator footnotes, as Word itself writes it.
+        CT_Settings is a sequence: displayBackgroundShape precedes
+        evenAndOddHeaders, then footnotePr. The footnotePr names the two separator
+        footnotes, as Word itself writes it.
         """
         return (
             xml_declaration()
             + f'<w:settings xmlns:w="{NS_W}">'
+            + ("<w:displayBackgroundShape/>" if self._has_background else "")
             + ("<w:evenAndOddHeaders/>" if self._even_and_odd else "")
             + (
                 '<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>'
@@ -1124,7 +1161,7 @@ class DocxWriter:
 
     def _render_heading(self, block: dict[str, Any]) -> str:
         raw = _nn(block.get("level"), 1)
-        level = max(1, min(6, int(php_float(raw)) if is_numeric(raw) else 1))
+        level = max(1, min(6, php_int(raw) if is_numeric(raw) else 1))
         # A heading is a paragraph and takes the same properties. Without that,
         # a section label that needed spacing or alignment had to be a bold
         # paragraph impersonating a heading -- and so appeared in no navigation

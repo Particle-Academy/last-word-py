@@ -11,9 +11,23 @@ minor.
 
 ## [Unreleased]
 
+### Added
+
+- **`page.background` and `page.border`: a page colour and a frame around every page** (PHP 0.12.0). `{"background": "#FDFAF3", "border": {"style": "double", "width": 6, "color": "#B08D57", "inset": 18}}` writes `w:background` (with the setting that shows it) and `w:pgBorders`, and `read()` gives both back. A break's page may change the border, not the background. `Schema.page_frame(doc)` and `Schema.page_size(doc)` resolve the defaults for a viewer. `validate()` checks both, and `validate_and_repair()` removes an invalid one with a note. Messages, parts and the read-back are PHP's, compared in `tests/test_page_decoration.py`. **Consumer action:** `read()` now returns `page.background` / `page.border` for a Word file that has them; accept the two keys, or drop them before writing if you do not want the frame.
+
+### Changed
+
+- **`validate()` lists `title` and `meta` errors before `defaultFont`, `defaultSize` and `page` ones**, the order PHP has always used. Only the order of the list changes. **Consumer action:** none, unless you compared the list positionally.
+
+- **The shared fixtures are pinned to fancy-conformance 0.64.0** (was 0.45.0). Test-only. **Consumer action:** none.
+
+### Fixed
+
+- **A number no integer can hold no longer stops a read.** A page size, column count or font size such as `1e999` in a `.docx` or `.odt` raised `OverflowError` out of `read()`; it now saturates, as PHP's `(int)` does. The same went for a heading level of `Infinity` in `validate()` and `"1e999"` in `validate_and_repair()`. Only ASCII digits count as numbers now, as in PHP. **Consumer action:** none.
+
 ### Security
 
-- **An XML part nested past 257 elements deep is refused**, the limit PHP and Node enforce (PHP 0.22.0). Expat has no ceiling of its own, so a `.docx` part nested a hundred thousand deep used to be built in full; it now reads as a part that does not parse, counted as each element opens. The `.odt` reader already had this limit. **Consumer action:** none; no real file nests that deep.
+- **An XML part nested past 257 elements deep is refused**, the limit PHP and Node enforce (PHP 0.22.0). Expat has no ceiling of its own, so a `.docx` part nested a hundred thousand deep used to be built in full; it is now a part that does not parse, counted as each element opens, so a `word/document.xml` past the limit makes `read()` raise `RuntimeError` instead of returning a truncated document. The `.odt` reader already had this limit. **Consumer action:** none; no real file nests that deep.
 
 ## [0.13.0] - 2026-12-22
 

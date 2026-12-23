@@ -51,6 +51,7 @@ from __future__ import annotations
 import base64
 import copy
 import posixpath
+import math
 import re
 from typing import Any
 from xml.etree import ElementTree as ET
@@ -58,7 +59,7 @@ from xml.etree import ElementTree as ET
 from ..archive import office_template, part_xml
 from ..archive.source_archive import SourceArchive
 from ..helpers.chart import DEFAULT_ASPECT
-from ..helpers.php import is_numeric, php_float, php_int_round, php_round
+from ..helpers.php import is_numeric, php_float, php_int, php_int_round, php_round
 from ..schema.schema import Schema
 from ..writer.docx_writer import SDT_TAG_CODE, SDT_TAG_QUOTE, split_columns
 from . import chart_reader
@@ -146,7 +147,7 @@ def _points_from(raw: float, per_point: float, digits: int = 3) -> float | int:
     """
     scale = 10**digits
     value = php_round(raw / per_point * scale) / scale
-    return int(value) if value == int(value) else value
+    return int(value) if math.isfinite(value) and value == int(value) else value
 
 
 def _parse_border_edge(edge: ET.Element | None) -> dict[str, Any] | None:
@@ -226,8 +227,8 @@ def _parse_page(sect_pr: ET.Element | None) -> dict[str, Any] | None:
     pg_sz = _first_child_by_name(sect_pr, "pgSz")
     raw_w = _w_attr(pg_sz, "w") if pg_sz is not None else None
     raw_h = _w_attr(pg_sz, "h") if pg_sz is not None else None
-    width = int(php_float(raw_w)) if is_numeric(raw_w) else 12240
-    height = int(php_float(raw_h)) if is_numeric(raw_h) else 15840
+    width = php_int(raw_w) if is_numeric(raw_w) else 12240
+    height = php_int(raw_h) if is_numeric(raw_h) else 15840
     if pg_sz is not None and _w_attr(pg_sz, "orient") == "landscape":
         out["orientation"] = "landscape"
         width, height = height, width
@@ -245,12 +246,68 @@ def _parse_page(sect_pr: ET.Element | None) -> dict[str, Any] | None:
         for side in (*BOX_EDGES, "header", "footer"):
             value = _w_attr(pg_mar, side)
             default = 720 if side in ("header", "footer") else 1440
-            if is_numeric(value) and int(php_float(value)) != default:
+            if is_numeric(value) and php_int(value) != default:
                 margins[side] = _points_from(php_float(value), 20)
     if margins:
         out["margins"] = margins
 
     return out or None
+
+
+def _parse_page_decoration(sect_pr: ET.Element, document: ET.Element | None) -> dict[str, Any]:
+    """`w:background` (the page colour) and `w:pgBorders` back into `page.background`
+    / `page.border`: inset from the page edge to the outside of the frame, width across
+    the whole frame. Defaults (single, 0.5pt, black, 24pt) are not surfaced, as for
+    table borders. A frame whose four edges differ is not one this model can hold, so
+    it is not read. PHP `parsePageDecoration()`.
+    """
+    out: dict[str, Any] = {}
+    background = _first_child_by_name(document, "background")
+    color = _w_attr(background, "color") if background is not None else None
+    if isinstance(color, str) and _HEX6_BARE.match(color) is not None:
+        out["background"] = "#" + color.upper()
+
+    borders = _first_child_by_name(sect_pr, "pgBorders")
+    if borders is None:
+        return out
+    edges: list[tuple[str, int, int, str]] = []
+    for edge in BOX_EDGES:
+        el = _first_child_by_name(borders, edge)
+        if el is None:
+            return out
+        edges.append(
+            (
+                _w_attr(el, "val") or "",
+                php_int(_w_attr(el, "sz")),
+                php_int(_w_attr(el, "space")),
+                (_w_attr(el, "color") or "").upper(),
+            )
+        )
+    style, sz, space, rule_color = edges[0]
+    if any((e[0], e[1], e[3]) != (style, sz, rule_color) for e in edges):
+        return out
+    if style not in ("single", "double", "dashed", "dotted") or sz < 1:
+        return out
+
+    width = (3 if style == "double" else 1) * sz / 8
+    if _w_attr(borders, "offsetFrom") == "text":
+        pg_mar = _first_child_by_name(sect_pr, "pgMar")
+        top = _w_attr(pg_mar, "top") if pg_mar is not None else None
+        inset = (php_float(top) if is_numeric(top) else 1440) / 20 - space - width
+    else:
+        inset = float(space)
+
+    border: dict[str, Any] = {}
+    if style != "single":
+        border["style"] = style
+    if abs(width - 0.5) > 1e-9:
+        border["width"] = _points_from(width, 1, 2)
+    if _HEX6_BARE.match(rule_color) is not None and rule_color != "000000":
+        border["color"] = "#" + rule_color
+    if abs(inset - Schema.PAGE_FRAME_INSET) > 1e-9 and inset >= 0:
+        border["inset"] = _points_from(inset, 1, 2)
+    out["border"] = border or {"style": "single"}
+    return out
 
 
 def _parse_paragraph_properties(p_pr: ET.Element | None) -> dict[str, Any]:
@@ -373,7 +430,7 @@ class DocxReader:
         self._section_targets = {}
         self._notes = []
         self._content_width = _content_width_of(sections[0])
-        page = self._page_of(sections[0])
+        page = self._page_of(sections[0], root)
         self._plan_sections(sections, page or {})
         dropped += _dropped_by_first_section(sections[0])
         blocks = self._parse_block_container(body, True) if body is not None else []
@@ -406,14 +463,16 @@ class DocxReader:
             doc["sourceKind"] = office_template.TEMPLATE
         return doc
 
-    def _page_of(self, sect_pr: ET.Element | None) -> dict[str, Any] | None:
-        """A section as a page object: its geometry and, through what it inherits, its bands."""
-        page = _parse_page(sect_pr)
-        if sect_pr is not None:
-            for key, band in self._parse_bands(sect_pr).items():
-                page = page or {}
-                page[key] = band
-        return page
+    def _page_of(self, sect_pr: ET.Element | None, document: ET.Element | None = None) -> dict[str, Any] | None:
+        """A section as a page object: its geometry, its bands (through what it inherits)
+        and its decoration, in the order the schema lists them. `document` is given for
+        the first section only: the page colour is the document's."""
+        if sect_pr is None:
+            return None
+        page = _parse_page(sect_pr) or {}
+        page.update(self._parse_bands(sect_pr))
+        page.update(_parse_page_decoration(sect_pr, document))
+        return page or None
 
     def _plan_sections(self, sections: list[ET.Element | None], first: dict[str, Any]) -> None:
         """What ending each section does to the blocks. `w:type` says how a section
@@ -581,8 +640,8 @@ class DocxReader:
 
         r_pr = _first_child_by_name(first_run, "rPr") if first_run is not None else None
         sz = _w_attr(_first_child_by_name(r_pr, "sz"), "val")
-        if is_numeric(sz) and int(php_float(sz)) != 18:
-            band["size"] = int(php_float(sz)) / 2
+        if is_numeric(sz) and php_int(sz) != 18:
+            band["size"] = php_int(sz) / 2
         color = (_w_attr(_first_child_by_name(r_pr, "color"), "val") or "").upper()
         if _HEX6_BARE_RE.match(color) and color != "6B7280":
             band["color"] = "#" + color
@@ -607,7 +666,7 @@ class DocxReader:
             out["defaultFont"] = ascii_font
         sz = _first_child_by_name(r_pr, "sz")
         val = _w_attr(sz, "val") if sz is not None else None
-        if is_numeric(val) and int(php_float(val)) != 22:
+        if is_numeric(val) and php_int(val) != 22:
             out["defaultSize"] = _points_from(php_float(val), 2)
         return out
 
@@ -1313,7 +1372,7 @@ class DocxReader:
             for col_node in list(tbl_grid):
                 if _local(col_node.tag) == "gridCol":
                     raw = _w_attr(col_node, "w")
-                    grid.append(int(php_float(raw)) if is_numeric(raw) else 0)
+                    grid.append(php_int(raw) if is_numeric(raw) else 0)
 
         if tbl_pr is not None:
             tbl_w = _first_child_by_name(tbl_pr, "tblW")
@@ -1579,6 +1638,8 @@ def _page_change(before: dict[str, Any], after: dict[str, Any], known_paper: boo
             out[key] = band
         elif band is None and previous is not None and previous.get("blocks") != []:
             out[key] = {"blocks": []}
+    if after.get("border") != before.get("border"):
+        out["border"] = after.get("border") or {"style": "none"}
     return out
 
 
@@ -1591,14 +1652,14 @@ def _columns(sect_pr: ET.Element | None) -> int:
     """`w:cols w:num`, 1 when absent."""
     cols = _first_child_by_name(sect_pr, "cols") if sect_pr is not None else None
     num = _w_attr(cols, "num") if cols is not None else None
-    return int(php_float(num)) if is_numeric(num) else 1
+    return php_int(num) if is_numeric(num) else 1
 
 
 def _restarts(sect_pr: ET.Element | None, later: bool) -> bool:
     """`w:pgNumType w:start`: a first section starting at 1 changes nothing; any later start is a restart."""
     num_type = _first_child_by_name(sect_pr, "pgNumType") if sect_pr is not None else None
     start = _w_attr(num_type, "start") if num_type is not None else None
-    return is_numeric(start) and (later or int(php_float(start)) != 1)
+    return is_numeric(start) and (later or php_int(start) != 1)
 
 
 def _paper_known(sect_pr: ET.Element | None) -> bool:
@@ -1608,8 +1669,8 @@ def _paper_known(sect_pr: ET.Element | None) -> bool:
         return True
     raw_w = _w_attr(pg_sz, "w")
     raw_h = _w_attr(pg_sz, "h")
-    width = int(php_float(raw_w)) if is_numeric(raw_w) else 12240
-    height = int(php_float(raw_h)) if is_numeric(raw_h) else 15840
+    width = php_int(raw_w) if is_numeric(raw_w) else 12240
+    height = php_int(raw_h) if is_numeric(raw_h) else 15840
     if _w_attr(pg_sz, "orient") == "landscape":
         width, height = height, width
     return any(pw == width and ph == height for pw, ph in PAGE_SIZES.values())
@@ -1622,7 +1683,7 @@ def _content_width_of(sect_pr: ET.Element | None) -> int:
 
     def twips(el: ET.Element | None, name: str, default: int) -> int:
         value = _w_attr(el, name)
-        return int(php_float(value)) if value is not None and is_numeric(value) else default
+        return php_int(value) if value is not None and is_numeric(value) else default
 
     width = twips(_first_child_by_name(sect_pr, "pgSz"), "w", 12240)
     pg_mar = _first_child_by_name(sect_pr, "pgMar")

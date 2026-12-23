@@ -37,7 +37,7 @@ from typing import Any
 
 from ..archive import office_template
 from ..archive.source_archive import SourceArchive
-from ..helpers.php import PHP_TRIM_CHARS, is_numeric
+from ..helpers.php import PHP_TRIM_CHARS, is_numeric, php_int
 from ..schema.schema import Schema
 from ..archive.part_xml import declares_doctype
 from .odt.xml_dom import Element, parse_dom, text_content
@@ -133,7 +133,7 @@ class OdtReader:
             if props is not None:
                 weight = props.attrs.get("fo:font-weight", "")
                 if weight != "" and "bold" not in flags:
-                    flags["bold"] = weight == "bold" or (is_numeric(weight) and int(float(weight)) >= 600)
+                    flags["bold"] = weight == "bold" or (is_numeric(weight) and php_int(weight) >= 600)
                 italic = props.attrs.get("fo:font-style", "")
                 if italic != "" and "italic" not in flags:
                     flags["italic"] = italic in ("italic", "oblique")

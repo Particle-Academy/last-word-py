@@ -73,9 +73,14 @@ import fancy_conformance as loader
 # doc-model/page-refusal and doc-model/shared 0015-page-break, and fine-print now
 # draws what 0001 / 0002 / 0006 recorded as last-word-only. Run at the v0.44.0 tag.
 #
+# Moved 0.45.0 -> 0.64.0 with the port of PHP last-word 0.12.0-0.22.0. Run at the
+# v0.64.0 tag first with the code unchanged: last-word/docx-constructs gained row
+# 0092 (a read of a continuous section), and doc-model/shared lists what PHP gained
+# since (columns, toc, shape, bookmark, field, comments, revision, the anchor).
+#
 # CI checks out `ref: v<this>` from .github/workflows/ci.yml. Move the two
 # together; test_ci_checks_out_the_fixture_tag_this_suite_pins fails otherwise.
-PINNED_SUITE_VERSION = "0.45.0"
+PINNED_SUITE_VERSION = "0.64.0"
 
 
 def test_the_pinned_fixture_version_is_the_one_on_disk(capsys: pytest.CaptureFixture[str]) -> None:
@@ -240,22 +245,52 @@ def test_the_loader_enforces_the_repositorys_own_invariants(tmp_path) -> None:
             os.environ["FANCY_CONFORMANCE_ROOT"] = previous
 
 
-# doc-model/shared rows this port is KNOWN to fail, with why. Both are PHP
-# last-word 0.12.0's page decoration (owner decision 11: `page.background` and
-# `page.border`), which this port has not been brought up to. A ratchet both
+# doc-model/shared rows this port is KNOWN to fail, with why. A ratchet both
 # ways: a new failure fails, and a row listed here that starts passing fails
 # too, so the list cannot rot into a permanent excuse.
+_SHAPES_GAP = "no shape block or anchor in this port yet (PHP 0.22.0)"
+_REVISION_GAP = "no revision in this port yet (PHP 0.22.0)"
 DOC_MODEL_KNOWN_GAPS: dict[str, str] = {
-    # Since 0.41.0 this row also lists the four band variants, which this port
-    # has; it still fails on background / border alone.
-    "0002-page": "no page.background / page.border in this port yet (PHP 0.12.0)",
-    "0003-page-border": "no page.border in this port yet (PHP 0.12.0)",
+    "0001-document": "no comments in this port yet (PHP 0.22.0)",
+    "0002-page": "no page.columns in this port yet (PHP 0.22.0)",
+    "0005-block-types": "no columnBreak, shape or toc in this port yet (PHP 0.22.0)",
+    "0006-run": "no bookmark, comments, field or revision in this port yet (PHP 0.22.0)",
+    "0007-paragraph": _REVISION_GAP,
+    "0008-heading": _REVISION_GAP,
+    "0009-list-item": _REVISION_GAP,
+    **dict.fromkeys(
+        (
+            "0017-shape",
+            "0018-anchor",
+            "0019-anchor-horizontal",
+            "0020-anchor-vertical",
+            "0021-shape-outline",
+            "0107-anchor-wrap",
+            "0108-anchor-horizontal-offset",
+            "0109-anchor-vertical-offset",
+            "0110-anchor-horizontal-relative-to",
+            "0111-anchor-vertical-relative-to",
+            "0112-anchor-horizontal-align",
+            "0113-anchor-vertical-align",
+            "0114-shape-width-px",
+            "0115-shape-height-px",
+        ),
+        _SHAPES_GAP,
+    ),
 }
 
 
 def _lw_schema_def(schema: dict, name: str) -> dict:
     """The last-word schema node for a doc-model definition (PHP `lwxSchemaDef`)."""
     blocks = {b["properties"]["type"]["const"]: b for b in schema["$defs"]["block"]["oneOf"]}
+    if name == "shape" and "shape" in blocks:
+        return blocks["shape"]
+    if name == "shapeOutline" and "shape" in blocks:
+        return blocks["shape"]["properties"]["outline"]
+    if name == "anchor" and "anchor" in schema["$defs"]:
+        return schema["$defs"]["anchor"]
+    if name in ("anchorHorizontal", "anchorVertical") and "anchor" in schema["$defs"]:
+        return schema["$defs"]["anchor"]["properties"][name[len("anchor") :].lower()]
     table = blocks["table"]["properties"]
     nodes = {
         "document": schema,
@@ -274,11 +309,18 @@ def _lw_schema_def(schema: dict, name: str) -> dict:
         "tableCell": table["rows"]["items"]["properties"]["cells"]["items"],
         "border": schema["$defs"]["border"],
     }
-    return nodes[name]
+    # A definition this port does not have is an empty one, so its row FAILS.
+    return nodes.get(name, {"properties": {}})
 
 
 def _lw_constraint(schema: dict, path: str) -> dict:
     """The keywords last-word declares at a property (PHP `lwxLastWordConstraint`)."""
+    head, *rest = path.split(".")
+    if head in ("anchor", "shape"):
+        node = _lw_schema_def(schema, head)
+        for key in rest:
+            node = node.get("properties", {}).get(key, {})
+        return {k: v for k, v in node.items() if k in _CONSTRAINT_KEYWORDS}
     nodes = {
         "run.link": schema["$defs"]["run"]["properties"]["link"],
         "run.size": schema["$defs"]["run"]["properties"]["size"],
@@ -287,8 +329,10 @@ def _lw_constraint(schema: dict, path: str) -> dict:
         "image.src": _lw_schema_def(schema, "image")["properties"]["src"],
         "page.size": schema["properties"]["page"]["properties"]["size"],
     }
-    keep = ("type", "pattern", "enum", "minimum", "maximum", "exclusiveMinimum")
-    return {k: v for k, v in nodes[path].items() if k in keep}
+    return {k: v for k, v in nodes[path].items() if k in _CONSTRAINT_KEYWORDS}
+
+
+_CONSTRAINT_KEYWORDS = ("type", "pattern", "enum", "minimum", "maximum", "exclusiveMinimum")
 
 
 def test_satisfies_the_last_word_half_of_doc_model_shared(capsys: pytest.CaptureFixture[str]) -> None:
@@ -325,22 +369,7 @@ def test_satisfies_the_last_word_half_of_doc_model_shared(capsys: pytest.Capture
             f"{len(cases) - len(failed)} passed, {len(failed)} failed (known: {sorted(DOC_MODEL_KNOWN_GAPS)}) of {len(cases)}"
         )
 
-    # 0.41.0: meta and the band variants are in last-word's half (0.44.0 moved them
-    # and footnote from last-word-only to both, as fine-print gained them), and
-    # this port has every one of them, so the last-word half of 0002 differs
-    # from this schema by background / border and nothing else.
-    by_id = {c["id"]: c for c in cases}
-    doc_row = by_id["0001-document"]["expected"]
-    assert "meta" in {*doc_row["both"], *doc_row["lastWordOnly"]}
-    page_props = set(schema["properties"]["page"]["properties"])
-    page_want = {*by_id["0002-page"]["expected"]["both"], *by_id["0002-page"]["expected"]["lastWordOnly"]}
-    assert page_want - page_props == {"background", "border"}, page_want - page_props
-    assert page_props <= page_want
-
-    run_rows = [c for c in cases if c["input"]["def"] == "run"]
-    run_row = run_rows[0]["expected"]
-    assert len(run_rows) == 1 and "footnote" in {*run_row["both"], *run_row["lastWordOnly"]}
-    assert len(cases) >= 20, "doc-model/shared barely loaded"
+    assert len(cases) >= 36, "doc-model/shared barely loaded"
     assert sorted(failed) == sorted(DOC_MODEL_KNOWN_GAPS), failed
 
 

@@ -23,7 +23,7 @@ from typing import Any
 
 from ..helpers.chart import SUPPORTED_TYPES as SUPPORTED_CHART_TYPES
 from ..helpers.chart import point_value
-from ..helpers.php import debug_type, is_list, is_numeric, php_float
+from ..helpers.php import debug_type, is_list, is_numeric, php_float, php_int
 from .schema import Schema
 
 _HEX6 = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -296,6 +296,40 @@ def _validate_meta(meta: Any, errors: list[dict[str, str]]) -> None:
         errors.append(_error("meta.title", 'the document title is the top-level "title", not meta.title'))
 
 
+def _validate_page_decoration(page: dict[str, Any], view: dict[str, Any], at: str, errors: list[dict[str, str]]) -> None:
+    """The page colour and the frame. PHP `Validator::validatePageDecoration()`."""
+    _check_hex(page.get("background"), f"{at}.background", "page background", errors)
+    border = page.get("border")
+    if border is None:
+        return
+    if not isinstance(border, dict) and border != []:
+        errors.append(_error(f"{at}.border", "page border must be an object ({style?, width?, color?, inset?})"))
+        return
+    b = border if isinstance(border, dict) else {}
+    before = len(errors)
+    _check_enum(b.get("style"), f"{at}.border.style", "page border style", BORDER_STYLES, errors)
+    _check_frame_number(b.get("width"), f"{at}.border.width", "page border width", True, errors)
+    _check_hex(b.get("color"), f"{at}.border.color", "page border color", errors)
+    _check_frame_number(b.get("inset"), f"{at}.border.inset", "page border inset", False, errors)
+    frame = Schema.page_frame(view)
+    if len(errors) == before and frame is not None:
+        if 2 * (frame["inset"] + frame["width"]) >= min(Schema.page_size(view)):
+            errors.append(_error(f"{at}.border", "page border inset + width must leave room inside the frame on both axes"))
+
+
+def _check_frame_number(value: Any, path: str, label: str, positive: bool, errors: list[dict[str, str]]) -> None:
+    if value is None:
+        return
+    if not Schema.is_finite_number(value):
+        errors.append(_error(path, f"{label} must be a number of points"))
+    elif positive and value <= 0:
+        errors.append(_error(path, f"{label} must be greater than zero"))
+    elif not positive and value < 0:
+        errors.append(_error(path, f"{label} must not be negative"))
+    elif abs(float(value)) > 10000:
+        errors.append(_error(path, f"{label} is out of range"))
+
+
 def _validate_blocks_variant(band: dict, kind: str, errors: list[dict[str, str]], at: str = "page") -> None:
     """A first or even band in the `{blocks}` form.
 
@@ -338,6 +372,8 @@ class Validator:
         # a third context, a `{blocks}` header or footer; this port's bands are
         # one-line slots that hold no runs, so there is no run there to refuse.)
         self._context = "body"
+        # A break's path => the document as its stretch sees it.
+        self._stretch_at: dict[str, dict[str, Any]] = {}
 
     def validate(self, doc: Any) -> list[dict[str, str]]:
         errors: list[dict[str, str]] = []
@@ -352,10 +388,17 @@ class Validator:
         if "sections" in doc:
             errors.append(_error("sections", "there is no sections key; use pageBreak.page"))
 
+        if "title" in doc and not isinstance(doc["title"], str):
+            errors.append(_error("title", "title must be a string when present"))
+
+        if "meta" in doc:
+            _validate_meta(doc["meta"], errors)
+
         if doc.get("defaultFont") is not None and not isinstance(doc["defaultFont"], str):
             errors.append(_error("defaultFont", "defaultFont must be a font family name"))
         _check_number(doc.get("defaultSize"), "defaultSize", "defaultSize", errors, True)
 
+        self._stretch_at = {}
         page = doc.get("page")
         if page is not None:
             if not isinstance(page, dict):
@@ -363,13 +406,7 @@ class Validator:
                     _error("page", "page must be an object ({size?, orientation?, margins?})")
                 )
             else:
-                self._validate_page(page, "page", errors)
-
-        if "title" in doc and not isinstance(doc["title"], str):
-            errors.append(_error("title", "title must be a string when present"))
-
-        if "meta" in doc:
-            _validate_meta(doc["meta"], errors)
+                self._validate_page(page, doc, "page", errors)
 
         if "blocks" not in doc:
             errors.append(
@@ -380,12 +417,18 @@ class Validator:
             errors.append(_error("blocks", "blocks must be a list of block objects"))
             return errors
 
+        # Each break is judged against the document as its stretch sees it: margins
+        # it inherits, on the paper it turns to.
+        for stretch in Schema.stretches(doc):
+            if stretch["break"] is not None:
+                self._stretch_at[f"blocks[{stretch['break']}]"] = stretch["doc"]
         self._validate_blocks(doc["blocks"], "blocks", errors)
 
         return errors
 
-    def _validate_page(self, page: dict[str, Any], at: str, errors: list[dict[str, str]]) -> None:
-        """A page object, wherever it sits: the document's or a break's."""
+    def _validate_page(self, page: dict[str, Any], view: dict[str, Any], at: str, errors: list[dict[str, str]]) -> None:
+        """A page object, wherever it sits: the document's or a break's. `view` is the
+        document as this page sees it, so what is judged is what would be drawn."""
         _check_enum(page.get("size"), f"{at}.size", "page size", ("letter", "legal", "a4"), errors)
         _check_enum(page.get("orientation"), f"{at}.orientation", "page orientation", ("portrait", "landscape"), errors)
         _check_sides(page.get("margins"), f"{at}.margins", "page margins", errors)
@@ -421,6 +464,7 @@ class Validator:
             color = band.get("color")
             if color is not None and not (isinstance(color, str) and _HEX_BAND_RE.match(color)):
                 errors.append(_error(f"{at}.{kind}.color", f"page {kind} color must be #RRGGBB"))
+        _validate_page_decoration(page, view, at, errors)
 
     # ─── Blocks ──────────────────────────────────────────────────────────
 
@@ -506,12 +550,12 @@ class Validator:
                     "a document has one page colour: set background on the top-level page, not on a break",
                 )
             )
-        self._validate_page(page, f"{path}.page", errors)
+        self._validate_page(page, self._stretch_at.get(path, {"page": page}), f"{path}.page", errors)
 
     def _validate_heading(self, block: dict, path: str, errors: list[dict[str, str]]) -> None:
         level: Any = block.get("level")
         is_int = isinstance(level, int) and not isinstance(level, bool)
-        is_whole_float = isinstance(level, float) and level == int(level)
+        is_whole_float = isinstance(level, float) and level == php_int(level)
         if not is_int and not is_whole_float:
             errors.append(
                 _error(
@@ -811,6 +855,6 @@ class Validator:
 
 def _level_text(level: Any) -> str:
     """Interpolate a heading level the way PHP's string interpolation does."""
-    if isinstance(level, float) and level == int(level):
+    if isinstance(level, float) and level == php_int(level):
         return str(int(level))
     return str(level)
