@@ -15,15 +15,40 @@ minor.
 
 - **`page.background` and `page.border`: a page colour and a frame around every page** (PHP 0.12.0). `{"background": "#FDFAF3", "border": {"style": "double", "width": 6, "color": "#B08D57", "inset": 18}}` writes `w:background` (with the setting that shows it) and `w:pgBorders`, and `read()` gives both back. A break's page may change the border, not the background. `Schema.page_frame(doc)` and `Schema.page_size(doc)` resolve the defaults for a viewer. `validate()` checks both, and `validate_and_repair()` removes an invalid one with a note. Messages, parts and the read-back are PHP's, compared in `tests/test_page_decoration.py`. **Consumer action:** `read()` now returns `page.background` / `page.border` for a Word file that has them; accept the two keys, or drop them before writing if you do not want the frame.
 
+- **A header or footer can hold blocks.** `page.header`, `footer`, `firstHeader`,
+  `firstFooter`, `evenHeader` and `evenFooter` take `{"blocks": [...]}`: a logo, an
+  address over several lines, a table (PHP 0.14.0). Their pictures and links live in the
+  part's own relationships, field tokens in their text are live, and pictures are checked
+  byte for byte under a cap each (16 MiB) and one across the bands (32 MiB). `describe()`
+  says what each holds.
+
 ### Changed
 
 - **`validate()` lists `title` and `meta` errors before `defaultFont`, `defaultSize` and `page` ones**, the order PHP has always used. Only the order of the list changes. **Consumer action:** none, unless you compared the list positionally.
 
 - **The shared fixtures are pinned to fancy-conformance 0.64.0** (was 0.45.0). Test-only. **Consumer action:** none.
 
+- **BREAKING: `read()` returns a header or footer that one line cannot hold as
+  `{"blocks": [...]}`**, where it used to return the first paragraph's text and say nothing
+  about the logo, table or further lines it dropped. **To do:** if you read
+  `page.header["left"]` (or `center`, `right`) from files you did not write, check for
+  `"blocks"` first. Bands this package wrote read exactly as before.
+- **BREAKING: `page.header` and `page.footer` in the `{blocks}` form are now checked and
+  written**, and so refused when they mix `blocks` with `left`, `center`, `right`, `size` or
+  `color`, or hold a chart, a page break or a footnote. Before, the port accepted them and
+  wrote no header. **To do:** nothing, unless `validate()` now names one of these;
+  `validate_and_repair` drops what a band cannot hold, with notes.
+- `validate()` reports a run's `color` and `highlight` before its `font`, `size` and
+  `letterSpacing`, the order PHP uses.
+- What `read()` could not represent in a header or footer is in `unrepresented`, by place
+  and count, and `describe()` lists it.
+
 ### Fixed
 
 - **A number no integer can hold no longer stops a read.** A page size, column count or font size such as `1e999` in a `.docx` or `.odt` raised `OverflowError` out of `read()`; it now saturates, as PHP's `(int)` does. The same went for a heading level of `Infinity` in `validate()` and `"1e999"` in `validate_and_repair()`. Only ASCII digits count as numbers now, as in PHP. **Consumer action:** none.
+
+- A picture whose base64 leaves its padding off is written, as PHP writes it, instead of
+  turning into its alt text.
 
 ### Security
 

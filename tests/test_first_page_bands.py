@@ -1,14 +1,8 @@
 """First and even bands of a document's own (last-word 0.16.0, MOIC 2026-11-01).
 
-Case for case with PHP's `FirstPageBandsTest`, less two groups this port cannot
-have yet, each listed as a known gap in the CHANGELOG:
-
-- the ``templateFirstPageOnly`` cases: this port does not write from a template
-  at all, so the option has nothing to apply to;
-- the ``{blocks}`` band cases: this port's bands are the one-line
-  ``{left, center, right}`` kind. A variant may still be ``{"blocks": []}`` --
-  the empty band, which blanks that page -- and a band with no text (``{}``)
-  is its one-line equivalent, written to the same bytes.
+Case for case with PHP's `FirstPageBandsTest`, less the ``templateFirstPageOnly``
+cases: this port does not write from a template at all, so the option has nothing
+to apply to. ``{blocks}`` bands are in ``test_blocks_bands.py``.
 
 ``page.firstHeader`` / ``firstFooter`` / ``evenHeader`` / ``evenFooter`` sit
 beside ``header`` / ``footer``. ``header`` stays "every page": with a
@@ -267,24 +261,13 @@ def test_publishes_the_first_and_even_bands_in_the_schema() -> None:
 
     for key in ("firstHeader", "firstFooter", "evenHeader", "evenFooter"):
         assert key in page
-        assert page[key]["oneOf"] == [{"$ref": "#/$defs/band"}, {"$ref": "#/$defs/emptyBand"}]
-    empty = schema["$defs"]["emptyBand"]
-    assert empty["required"] == ["blocks"] and empty["properties"]["blocks"]["maxItems"] == 0
+        assert page[key]["oneOf"] == [{"$ref": "#/$defs/band"}, {"$ref": "#/$defs/blocksBand"}]
 
 
 def test_validates_a_first_or_even_band_as_it_validates_page_header() -> None:
     paths = [e["path"] for e in validate(fp_doc({"firstFooter": {"left": 5}, "evenHeader": "text"}))]
 
     assert "page.firstFooter.left" in paths and "page.evenHeader" in paths
-
-
-@pytest.mark.parametrize("key", ["firstHeader", "firstFooter", "evenHeader", "evenFooter"])
-def test_refuses_a_blocks_variant_with_content_this_port_cannot_write(key: str) -> None:
-    band = {"blocks": [{"type": "paragraph", "runs": [{"text": "Head"}]}]}
-    errors = validate(fp_doc({key: band}))
-
-    assert [e["path"] for e in errors] == [f"page.{key}.blocks"]
-    assert "one-line" in errors[0]["message"]
 
 
 def test_refuses_a_blocks_variant_that_is_not_a_list_or_is_mixed_with_slots() -> None:

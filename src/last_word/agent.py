@@ -270,13 +270,7 @@ def describe(doc: dict[str, Any]) -> str:
     raw_blocks = doc.get("blocks")
     blocks: list[Any] = raw_blocks if isinstance(raw_blocks, list) else []
 
-    counts: dict[str, int] = {}
-    for block in blocks:
-        block_type = block.get("type", "unknown") if isinstance(block, dict) else "unknown"
-        if not isinstance(block_type, str):
-            block_type = str(block_type)
-        counts[block_type] = counts.get(block_type, 0) + 1
-
+    counts = _block_counts(blocks)
     words = _count_words(doc)
 
     lines = [f"Document: {title}"]
@@ -290,21 +284,44 @@ def describe(doc: dict[str, Any]) -> str:
         lines.append("Block types: " + ", ".join(f"{n} {t}" for t, n in counts.items()))
     lines.append(f"Words: {words}")
 
-    # What read() flattened, in PHP's words.
+    # A header or footer that holds blocks -- a letterhead's logo and address -- so an
+    # agent knows it is there without the JSON.
+    page = doc.get("page")
+    for kind in Schema.PAGE_BANDS:
+        band = page.get(kind) if isinstance(page, dict) else None
+        band_blocks = band.get("blocks") if isinstance(band, dict) else None
+        if isinstance(band_blocks, dict):
+            band_blocks = list(band_blocks.values())
+        if isinstance(band_blocks, list):
+            kinds = _block_counts(band_blocks)
+            lines.append(
+                f"Page {kind}: {len(band_blocks)} blocks" + (f" ({', '.join(f'{n} {t}' for t, n in kinds.items())})" if kinds else "")
+            )
+
+    # What read() flattened, in PHP's words. Section settings get their own line.
     raw_notes = doc.get("unrepresented")
     section_notes = 0
+    others: list[str] = []
     for note in raw_notes if isinstance(raw_notes, list) else []:
         if (
             isinstance(note, dict)
-            and note.get("kind") == "layout-not-preserved"
+            and isinstance(note.get("where"), str)
+            and isinstance(note.get("kind"), str)
             and isinstance(note.get("count"), int)
+            and not isinstance(note["count"], bool)
         ):
-            section_notes += note["count"]
+            if note["kind"] == "layout-not-preserved":
+                section_notes += note["count"]
+            else:
+                others.append(f"{note['where']}: {note['count']} {note['kind']}")
+    if others:
+        lines.append("Not represented (kept only by writing onto the original as a template): " + ", ".join(others))
     if section_notes > 0:
         lines.append(
             f"Layout not preserved: {section_notes} section setting"
-            f"{'' if section_notes == 1 else 's'} dropped (columns, odd or even starts, continuous "
-            "breaks, page-number restarts, unknown paper)"
+            f"{'' if section_notes == 1 else 's'} dropped (odd or even starts, what a continuous break "
+            "changes besides columns, columns or column breaks the model cannot hold, page-number "
+            "restarts, unknown paper)"
         )
 
     return "\n".join(lines)
@@ -415,6 +432,17 @@ def equivalent(a: dict[str, Any], b: dict[str, Any]) -> bool:
     header row's bold and an empty paragraph the writer drops do not make them
     different."""
     return DocDiff.equivalent(a, b)
+
+
+def _block_counts(blocks: list[Any]) -> dict[str, int]:
+    """Blocks by type, in the order each type first appears."""
+    counts: dict[str, int] = {}
+    for block in blocks:
+        block_type = block.get("type", "unknown") if isinstance(block, dict) else "unknown"
+        if not isinstance(block_type, str):
+            block_type = str(block_type)
+        counts[block_type] = counts.get(block_type, 0) + 1
+    return counts
 
 
 # ─── Word counting ───────────────────────────────────────────────────────

@@ -43,9 +43,8 @@ class Repairer:
 
     def __init__(self) -> None:
         self._notes: list[dict[str, str]] = []
-        # 'body' or 'footnote': where a footnote run is being repaired, and so
-        # whether it may stay. (PHP has a third, 'band', for a `{blocks}`
-        # header or footer; this port's bands hold no runs.)
+        # 'body', 'band' (a `{blocks}` header or footer) or 'footnote': where a run is
+        # being repaired, and so what it may keep.
         self._context = "body"
 
     def repair(self, doc: Any) -> dict[str, Any]:
@@ -78,8 +77,22 @@ class Repairer:
         return {"doc": out, "notes": self._notes}
 
     def _repair_page(self, page: dict[str, Any], at: str) -> dict[str, Any]:
-        """A page object, the document's or a break's. Returns a copy; never edits it."""
-        return self._repair_page_decoration(dict(page), at)
+        """A page object, the document's or a break's: its decoration, and the blocks of
+        its bands. Returns a copy; never edits it. A band that mixes slots and blocks
+        keeps both: which half was meant is a guess."""
+        page = self._repair_page_decoration(dict(page), at)
+        for kind in Schema.PAGE_BANDS:
+            band = page.get(kind)
+            if not isinstance(band, dict) or not is_list(band.get("blocks")):
+                continue
+            path = f"{at}.{kind}.blocks"
+            outer, self._context = self._context, "band"
+            try:
+                blocks = self._drop_refused(self._repair_blocks(band["blocks"], path), path)
+            finally:
+                self._context = outer
+            page[kind] = {**band, "blocks": blocks}
+        return page
 
     def _repair_page_decoration(self, page: dict[str, Any], at: str) -> dict[str, Any]:
         """A page colour or frame that does not validate is removed with a note: a
@@ -484,8 +497,9 @@ class Repairer:
 
         Text the agent typed on the mark moves to a run of its own before it
         (losing nothing), a missing `text` becomes "", a bare string or a bare
-        list of blocks is wrapped, and a footnote inside another footnote is
-        dropped with a note. `run` is already this method's own copy.
+        list of blocks is wrapped, and a footnote where Word cannot hold one (a
+        header or footer, another footnote) is dropped with a note. `run` is
+        already this method's own copy.
         """
         note = run.pop("footnote")
         out: list[dict[str, Any]] = []
@@ -495,7 +509,12 @@ class Repairer:
             self._note(f"{path}.text", "moved text typed on a footnote mark into a run of its own before it")
 
         if self._context != "body":
-            self._note(f"{path}.footnote", "dropped a footnote inside a footnote")
+            self._note(
+                f"{path}.footnote",
+                "dropped a footnote: a header or footer cannot hold one"
+                if self._context == "band"
+                else "dropped a footnote inside a footnote",
+            )
             return out
 
         if isinstance(note, str) and note != "":
@@ -514,7 +533,7 @@ class Repairer:
         at = f"{path}.footnote.blocks"
         self._context = "footnote"
         try:
-            blocks = self._drop_refused_in_footnote(self._repair_blocks(blocks, at), at)
+            blocks = self._drop_refused(self._repair_blocks(blocks, at), at)
         finally:
             self._context = "body"
         if blocks == []:
@@ -525,21 +544,25 @@ class Repairer:
         out.append({"text": "", "footnote": {"blocks": blocks}})
         return out
 
-    def _drop_refused_in_footnote(self, blocks: list[dict[str, Any]], path: str) -> list[dict[str, Any]]:
-        """A footnote's blocks without what a footnote cannot hold, at any depth, each drop noted.
+    def _drop_refused(self, blocks: list[dict[str, Any]], path: str) -> list[dict[str, Any]]:
+        """Blocks without what a footnote, or a header or footer, cannot hold (by the
+        context they are in), at any depth, each drop noted.
 
-        See `Schema.FOOTNOTE_REFUSED_TYPES`. Builds new containers rather than
-        editing the ones it is given.
+        See `Schema.FOOTNOTE_REFUSED_TYPES` and `Schema.BAND_REFUSED_TYPES`. Builds
+        new containers rather than editing the ones it is given.
         """
+        in_band = self._context == "band"
+        refused = Schema.BAND_REFUSED_TYPES if in_band else Schema.FOOTNOTE_REFUSED_TYPES
+        holder = "a header or footer" if in_band else "a footnote"
         out: list[dict[str, Any]] = []
         for i, block in enumerate(blocks):
             at = f"{path}[{i}]"
             block_type = block.get("type")
-            if block_type in Schema.FOOTNOTE_REFUSED_TYPES:
-                self._note(at, f"dropped a {block_type} block: a footnote cannot hold one")
+            if block_type in refused:
+                self._note(at, f"dropped a {block_type} block: {holder} cannot hold one")
                 continue
             if block_type == "quote" and isinstance(block.get("blocks"), list):
-                block = {**block, "blocks": self._drop_refused_in_footnote(block["blocks"], f"{at}.blocks")}
+                block = {**block, "blocks": self._drop_refused(block["blocks"], f"{at}.blocks")}
             if block_type == "table" and isinstance(block.get("rows"), list):
                 rows = []
                 for r, row in enumerate(block["rows"]):
@@ -550,7 +573,7 @@ class Repairer:
                             if isinstance(cell, dict) and isinstance(cell.get("blocks"), list):
                                 cell = {
                                     **cell,
-                                    "blocks": self._drop_refused_in_footnote(
+                                    "blocks": self._drop_refused(
                                         cell["blocks"], f"{at}.rows[{r}].cells[{c}].blocks"
                                     ),
                                 }

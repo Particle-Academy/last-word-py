@@ -133,7 +133,7 @@ rule and above the footer. A footnote's `blocks` are the body's vocabulary less
 paragraph, a list item, a table cell or a quote, but not inside another
 footnote (validation refuses it; `validate_and_repair` drops it with a note, and
 moves text typed on the mark into a run of its own before it). Nor in a header
-or footer: here those are one-line text bands, which hold no runs at all.
+or footer: Word has none there.
 
 The writer emits `word/footnotes.xml` with the separator (`w:id` -1) and
 continuation separator (0) Word requires, `w:footnotePr` in settings, the
@@ -184,11 +184,17 @@ numbers, the author and title for AUTHOR and TITLE, nothing for DATE, TIME and
 FILENAME. `Schema.split_field_tokens()` / `Schema.field_token_of()` are the
 grammar.
 
-**Not in this port yet** (PHP has them): `{blocks}` headers and footers with
-content (a letterhead with a logo), so a variant is either a one-line band or
-the empty `{"blocks": []}`, and validation refuses a variant with blocks in it;
-and writing from a template, so PHP's `templateFirstPageOnly` option has nothing
-to apply to here.
+Any of the six may be `{"blocks": [...]}` instead, for what one line cannot hold: a
+logo, an address over several lines, a table. The blocks are the body's vocabulary
+less charts, page and column breaks, tables of contents and shapes, with no footnote,
+and field tokens in their text are live. Never mixed with `left` / `center` / `right`.
+Pictures must be PNG or JPEG bytes that match their data URL, at most 16 MiB each and
+32 MiB across the bands. `read()` returns this form for a header one line could not
+hold, and reports what even blocks could not:
+`"unrepresented": [{"where": "/page/header", "kind": "image", "count": 1}]`.
+
+**Not in this port yet** (PHP has it): writing from a template, so PHP's `template`,
+`templateParts` and `templateFirstPageOnly` options do not exist here.
 
 ## One page setup, for now
 

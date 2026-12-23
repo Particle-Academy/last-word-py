@@ -59,8 +59,9 @@ from xml.etree import ElementTree as ET
 from ..archive import office_template, part_xml
 from ..archive.source_archive import SourceArchive
 from ..helpers.chart import DEFAULT_ASPECT
-from ..helpers.php import is_numeric, php_float, php_int, php_int_round, php_round
+from ..helpers.php import is_numeric, php_float, php_int, php_int_round, php_round, php_trim
 from ..schema.schema import Schema
+from ..writer import template_section
 from ..writer.docx_writer import SDT_TAG_CODE, SDT_TAG_QUOTE, split_columns
 from . import chart_reader
 
@@ -385,6 +386,14 @@ class DocxReader:
         self._title: str | None = None
         # header/footer part name (without leading word/) -> XML bytes.
         self._band_parts: dict[str, bytes] = {}
+        # ...and each one's OWN relationships, which resolve its pictures and links.
+        self._band_rels: dict[str, dict[str, dict[str, Any]]] = {}
+        # (part name, model key) -> the band it reads as, once.
+        self._band_cache: dict[tuple[str, str], dict[str, Any] | None] = {}
+        # True while a header or footer's blocks are read.
+        self._in_band = False
+        # Bytes of the pictures read from headers and footers so far.
+        self._band_media_bytes = 0
         # `w:evenAndOddHeaders` in word/settings.xml: even pages have their own bands.
         self._even_and_odd_headers = False
         # chart part name (without leading word/) -> XML bytes.
@@ -410,6 +419,9 @@ class DocxReader:
         """Parse DOCX bytes into the Doc model."""
         self._in_footnote = False
         self._footnote_cache = {}
+        self._in_band = False
+        self._band_cache = {}
+        self._band_media_bytes = 0
         document_xml = self._open_archive(data)
 
         root = _parse_xml(document_xml)
@@ -542,7 +554,7 @@ class DocxReader:
         found: dict[str, dict[str, Any]] = {}
         for kind in ("header", "footer"):
             default = self._section_targets.get(kind, {}).get("default")
-            band = self._parse_band_part(default) if default is not None else None
+            band = self._band_part_once(default, kind) if default is not None else None
             if band is not None:
                 found[kind] = band
             for variant_type, on in (("first", title_pg), ("even", self._even_and_odd_headers)):
@@ -552,7 +564,7 @@ class DocxReader:
                 target = self._section_targets.get(kind, {}).get(variant_type)
                 if target is not None and target == default:
                     continue
-                variant = self._parse_band_part(target) if target is not None else None
+                variant = self._band_part_once(target, key) if target is not None else None
                 if variant is None and band is not None:
                     variant = {"blocks": []}
                 if variant is not None:
@@ -573,14 +585,30 @@ class DocxReader:
                 name = target.replace("\\", "/").lstrip("/") if isinstance(target, str) else None
         return name
 
-    def _parse_band_part(self, name: str) -> dict[str, Any] | None:
-        """One header or footer part as a one-line band, or None. PHP `parseBandPart()`,
-        less its `{blocks}` reading (this port's bands are one-line)."""
+    def _band_part_once(self, name: str, key: str) -> dict[str, Any] | None:
+        """`_parse_band_part()`, once per part and key: sections share parts, and a part
+        they share is reported once."""
+        if (name, key) not in self._band_cache:
+            self._band_cache[(name, key)] = self._parse_band_part(name, key)
+        return copy.deepcopy(self._band_cache[(name, key)])
+
+    def _parse_band_part(self, name: str, key: str) -> dict[str, Any] | None:
+        """One header or footer part as a band, or None. What one line can hold -- a
+        single paragraph of text, nothing else -- is `{left, center, right}`; anything
+        richer is `{blocks}`, unless the part is over the size a header may be. `key` is
+        the model key it is read for, where what it cannot hold is reported.
+        PHP `parseBandPart()`."""
         part = self._band_parts.get(name)
         if part is None:
             return None
         root = _parse_xml(part)
-        p = _first_child_by_name(root, "p") if root is not None else None
+        if root is None:
+            return None
+        images, extra = _band_overflow(root)
+        if (images > 0 or extra > 0) and len(part) <= template_section.PART_LIMIT:
+            return self._parse_blocks_band(root, name, key, images)
+        self._note_band(key, images, extra)
+        p = _first_child_by_name(root, "p")
         if p is None:
             return None
 
@@ -647,6 +675,48 @@ class DocxReader:
             band["color"] = "#" + color
         return band
 
+    def _parse_blocks_band(self, root: ET.Element, name: str, key: str, pictures: int) -> dict[str, Any] | None:
+        """A header or footer as `{blocks: [...]}`, read by the body's own block reader
+        against the part's OWN relationships. What even blocks cannot hold is reported:
+        pictures that became no image block as `image`, charts as `chart`. A page break
+        is dropped: it means nothing in a running header. PHP `parseBlocksBand()`."""
+        rels, self._rels = self._rels, self._band_rels.get(name, {})
+        self._in_band = True
+        try:
+            blocks = self._parse_block_container(root)
+        finally:
+            self._rels = rels
+            self._in_band = False
+        blocks, kept, charts = _band_blocks_only(blocks)
+        self._note_band(key, max(0, pictures - kept - charts), 0, charts)
+        return {"blocks": blocks} if blocks else None
+
+    def _note_band(self, key: str, images: int, blocks: int, charts: int = 0) -> None:
+        """Record what a header or footer held that the model could not."""
+        for kind, count in (("image", images), ("nested-block", blocks), ("chart", charts)):
+            if count > 0:
+                self._notes.append({"where": f"/page/{key}", "kind": kind, "count": count})
+
+    def _band_field(self, node: ET.Element, state: dict[str, Any]) -> str:
+        """One piece of a complex field in a header or footer's blocks: a field that is a
+        token comes back as it, its cached result skipped; any other keeps its cached
+        result as text. `state["field"]` is None outside one, its instruction so far, or
+        False while a result is skipped. PHP `bandField()`."""
+        if _local(node.tag) == "instrText":
+            if isinstance(state["field"], str):
+                state["field"] += _text_content(node)
+            return ""
+        kind = _w_attr(node, "fldCharType")
+        if kind == "begin":
+            state["field"] = ""
+        elif kind == "separate" and isinstance(state["field"], str):
+            token = _field_token(state["field"])
+            state["field"] = False if token != "" else None
+            return token
+        elif kind == "end":
+            state["field"] = None
+        return ""
+
     def _parse_doc_defaults(self) -> dict[str, Any]:
         """`defaultFont` / `defaultSize` from styles.xml, defaults omitted."""
         if self._styles_xml is None:
@@ -710,8 +780,13 @@ class DocxReader:
 
         self._media = {}
         self._band_parts = {}
+        self._band_rels = {}
         self._chart_parts = {}
         for name in archive.names():
+            band_rels = _BAND_RELS_RE.match(name)
+            if band_rels is not None:
+                # A DOCTYPE leaves the part with no relationships, so nothing resolves.
+                self._band_rels[band_rels.group(1)] = self._parse_rels(archive.read(name) or b"")
             if _CHART_PART_RE.match(name):
                 self._chart_parts[name[len("word/") :]] = archive.read(name)  # type: ignore[assignment]
             if name.startswith("word/media/"):
@@ -761,12 +836,10 @@ class DocxReader:
 
         Its blocks are read by the body's own block reader against the
         footnotes part's relationships. None -- nothing in the model -- for a
-        reference inside another footnote (Word allows none), for an id with
-        no footnote, and for a footnote with no content. (A reference in a
-        header or footer never gets here: this port reads a band's text, not
-        its runs.)
+        reference in a header, a footer or another footnote (Word allows none), for an
+        id with no footnote, and for a footnote with no content.
         """
-        if self._in_footnote or footnote_id not in self._footnote_nodes:
+        if self._in_band or self._in_footnote or footnote_id not in self._footnote_nodes:
             return None
         if footnote_id not in self._footnote_cache:
             rels, self._rels = self._rels, self._footnote_rels
@@ -936,6 +1009,12 @@ class DocxReader:
                 continue  # unknown body-level construct -- skip
 
             p = self._parse_paragraph_node(node)
+
+            # Header/footer only: a picture before the paragraph's text -- a logo
+            # beside an address -- goes first.
+            if p["leading"]:
+                flush_all()
+                blocks.extend(p["leading"])
 
             # Lists group before style handling -- numPr wins.
             if p["numPr"] is not None:
@@ -1148,7 +1227,9 @@ class DocxReader:
                 if name.startswith("LastWordCode_"):
                     code_language = name[len("LastWordCode_") :]
 
-        state: dict[str, Any] = {"pageBreak": False, "images": []}
+        # `leading`: pictures met before any of the paragraph's text, which a header or
+        # footer puts first. `field`: see `_band_field()`.
+        state: dict[str, Any] = {"pageBreak": False, "images": [], "leading": [], "seenText": False, "field": None}
         runs = self._parse_inline_container(p, None, state)
         props = _parse_paragraph_properties(p_pr)
 
@@ -1163,6 +1244,7 @@ class DocxReader:
             "codeLanguage": code_language,
             "runs": _merge_runs(runs),
             "images": state["images"],
+            "leading": state["leading"],
         }
 
     # ─── Inline parsing ──────────────────────────────────────────────────
@@ -1177,33 +1259,45 @@ class DocxReader:
         an explicit stack: wrapper nesting is attacker-supplied.
         """
         runs: list[dict[str, Any]] = []
-        stack: list[tuple[Any, str | None]] = [(iter(list(container)), link)]
+        # Each frame: what is left to read, its link, where its runs go, and what to do
+        # with them once they are all read (a field makes one run of its own).
+        stack: list[tuple[Any, str | None, list[dict[str, Any]], Any]] = [(iter(list(container)), link, runs, None)]
 
         while stack:
-            iterator, current_link = stack[-1]
+            iterator, current_link, out, done = stack[-1]
             node = next(iterator, None)
             if node is None:
                 stack.pop()
+                if done is not None:
+                    done(out)
                 continue
             name = _local(node.tag)
             if name == "r":
                 # A list: one w:r holding text AND a footnote reference
                 # (another producer's spelling) is two runs in the model.
-                runs.extend(self._parse_run(node, current_link, state))
+                out.extend(self._parse_run(node, current_link, state))
+            elif name == "fldSimple" and self._in_band and _field_token(_w_attr(node, "instr") or "") != "":
+
+                def token_run(
+                    inner: list[dict[str, Any]], out: list[dict[str, Any]] = out, token: str = _field_token(_w_attr(node, "instr") or "")
+                ) -> None:
+                    # The field's token as text, in its cached result's formatting.
+                    out.append({**(inner[0] if inner else {}), "text": token})
+                    state["seenText"] = True
+
+                stack.append((iter(list(node)), current_link, [], token_run))
             elif name == "hyperlink":
                 rid = _w_attr(node, "id")
                 target = self._rels.get(rid, {}).get("target") if rid is not None else None
                 anchor = _w_attr(node, "anchor")
                 if target is None and anchor is not None and anchor != "":
                     target = "#" + anchor
-                stack.append(
-                    (iter(list(node)), target if target is not None else current_link)
-                )
+                stack.append((iter(list(node)), target if target is not None else current_link, out, None))
             elif name in _SKIPPED_INLINE:
                 continue
             else:
                 # ins, fldSimple, smartTag, sdt(run-level), … -- descend.
-                stack.append((iter(list(node)), current_link))
+                stack.append((iter(list(node)), current_link, out, None))
 
         return runs
 
@@ -1223,9 +1317,21 @@ class DocxReader:
 
         out: list[dict[str, Any]] = []
         text = ""
+
+        def flush() -> None:
+            nonlocal text
+            if text != "":
+                state["seenText"] = True
+                out.append(self._run_from(text, props, link))
+                text = ""
+
         for node in list(r):
             name = _local(node.tag)
-            if name == "t":
+            if self._in_band and name in ("fldChar", "instrText"):
+                text += self._band_field(node, state)
+            elif name == "t":
+                if state["field"] is not None:
+                    continue  # the cached result of a field already read as its token
                 piece = _text_content(node)
                 # The space Word puts between a footnote's own mark and its
                 # text is the mark's, not the text's.
@@ -1240,9 +1346,7 @@ class DocxReader:
             elif name == "footnoteReference":
                 note = self._footnote_run(_w_attr(node, "id") or "")
                 if note is not None:
-                    if text != "":
-                        out.append(self._run_from(text, props, link))
-                        text = ""
+                    flush()
                     out.append(note)
             elif name == "br":
                 if _w_attr(node, "type") == "page":
@@ -1257,13 +1361,13 @@ class DocxReader:
             elif name == "drawing":
                 image = self._parse_drawing(node)
                 if image is not None:
-                    state["images"].append(image)
+                    leads = self._in_band and not state["seenText"] and text == ""
+                    state["leading" if leads else "images"].append(image)
             # RULING PENDING: documents.md §1.2 rules for Node's `w:cr` -> "\n".
             # The shipped PHP engine does not handle it, so a Word file with a
             # carriage return loses the break; this port follows PHP.
 
-        if text != "":
-            out.append(self._run_from(text, props, link))
+        flush()
         return out
 
     @staticmethod
@@ -1497,7 +1601,14 @@ class DocxReader:
         blip = _first_descendant_by_name(drawing, "blip")
         if blip is None:
             return self._parse_chart_drawing(drawing)
-        rid = _w_attr(blip, "embed") or _w_attr(blip, "link")
+        # In a header or footer only an EMBEDDED picture is read: a linked one is a URL,
+        # and nothing here ever fetches.
+        if self._in_band:
+            rid = _w_attr(blip, "embed")
+            if rid is not None and self._rels.get(rid, {}).get("external", True):
+                return None
+        else:
+            rid = _w_attr(blip, "embed") or _w_attr(blip, "link")
         target = self._rels.get(rid, {}).get("target") if rid is not None else None
         if target is None:
             return None
@@ -1511,6 +1622,16 @@ class DocxReader:
         mime = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg"}.get(ext)
         if mime is None:
             return None  # gif/emf/… -- outside the model, degrade by dropping
+        # A header or footer is where a customer's letterhead lives: its pictures' bytes
+        # must start the way the extension says, under a cap each and one across them.
+        if self._in_band:
+            if (
+                not template_section.looks_like(ext, raw)
+                or len(raw) > template_section.MEDIA_LIMIT
+                or self._band_media_bytes + len(raw) > template_section.MEDIA_TOTAL_LIMIT
+            ):
+                return None
+            self._band_media_bytes += len(raw)
 
         image: dict[str, Any] = {
             "type": "image",
@@ -1729,7 +1850,66 @@ def _assemble_list(entries: list[dict[str, Any]]) -> dict[str, Any]:
 # ─── DOM helpers ─────────────────────────────────────────────────────────
 
 
+def _band_overflow(root: ET.Element) -> tuple[int, int]:
+    """What the one-line band cannot hold from a header or footer part: its pictures
+    (`w:drawing`, VML `w:pict`, `w:object`), and every block after the first paragraph
+    that carries text or is a table. Both zero: it is a band. PHP `bandOverflow()`."""
+    images = 0
+    stack = [root]
+    while stack:
+        for node in stack.pop():
+            name = _local(node.tag)
+            if name == "Fallback":
+                continue  # the same picture again
+            if name in ("drawing", "pict", "object"):
+                images += 1
+            stack.append(node)
+    blocks = 0
+    first = True
+    for node in root:
+        name = _local(node.tag)
+        if name == "p":
+            if not first and php_trim(_text_content(node)) != "":
+                blocks += 1
+            first = False
+        elif name in ("tbl", "sdt", "AlternateContent"):  # what may hold blocks
+            blocks += 1
+    return images, blocks
+
+
+def _band_blocks_only(blocks: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int, int]:
+    """Blocks without what a band refuses, at any depth, the images kept and the charts dropped."""
+    out: list[dict[str, Any]] = []
+    images = charts = 0
+
+    def inner(nested: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        nonlocal images, charts
+        kept, more_images, more_charts = _band_blocks_only(nested)
+        images += more_images
+        charts += more_charts
+        return kept
+
+    for block in blocks:
+        kind = block["type"]
+        if kind == "chart":
+            charts += 1
+            continue
+        if kind in Schema.BAND_REFUSED_TYPES:
+            continue
+        if kind == "image":
+            images += 1
+        elif kind == "quote":
+            block["blocks"] = inner(block["blocks"])
+        elif kind == "table":
+            for row in block["rows"]:
+                for cell in row["cells"]:
+                    cell["blocks"] = inner(cell["blocks"])
+        out.append(block)
+    return out, images, charts
+
+
 _BAND_PART_RE = re.compile(r"^word/(header|footer)\d*\.xml$")
+_BAND_RELS_RE = re.compile(r"^word/_rels/((?:header|footer)\d*\.xml)\.rels$")
 _HEX6_BARE_RE = re.compile(r"^[0-9A-F]{6}$")
 
 

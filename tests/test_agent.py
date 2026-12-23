@@ -33,7 +33,7 @@ def test_exports_a_json_schema_for_llm_tool_registration() -> None:
         "pageMargins",
         "footnote",
         "band",
-        "emptyBand",
+        "blocksBand",
         "block",
     }
     assert len(schema["$defs"]["block"]["oneOf"]) == len(Schema.BLOCK_TYPES)

@@ -65,7 +65,11 @@ class Schema:
     #: A footnote inside a footnote is refused too (Word has no such thing).
     #: `portable` is listed because PHP lists it; this port has no portable
     #: node, so here it is an unknown block type either way.
-    FOOTNOTE_REFUSED_TYPES: tuple[str, ...] = ("chart", "pageBreak", "portable")
+    FOOTNOTE_REFUSED_TYPES: tuple[str, ...] = ("chart", "pageBreak", "portable", "toc", "columnBreak", "shape")
+
+    #: Block types a header or footer's `blocks` refuse, at any depth. The body's own
+    #: vocabulary otherwise.
+    BAND_REFUSED_TYPES: tuple[str, ...] = ("chart", "pageBreak", "portable", "toc", "columnBreak", "shape")
 
     #: The page object's own keys, which an agent writes straight on a `pageBreak`
     #: when it means `pageBreak.page`. Each is refused by name rather than ignored
@@ -97,8 +101,7 @@ class Schema:
     #: The page's running bands, in the order the schema lists them and read()
     #: returns them (PHP 0.16.0). `header` / `footer` are every page; with a
     #: `firstHeader` they are every page but the first, and with an
-    #: `evenHeader` the odd pages. Each variant is the same shape as `header`
-    #: in this port: a one-line band, or the empty `{"blocks": []}`.
+    #: `evenHeader` the odd pages. Each is a one-line band, or `{"blocks": [...]}`.
     PAGE_BANDS: tuple[str, ...] = (
         "header",
         "footer",
@@ -386,14 +389,15 @@ class Schema:
                         "orientation": {"enum": ["portrait", "landscape"]},
                         "margins": {"$ref": "#/$defs/pageMargins"},
                         "header": {
-                            "$ref": "#/$defs/band",
+                            "oneOf": [{"$ref": "#/$defs/band"}, {"$ref": "#/$defs/blocksBand"}],
                             "description": (
-                                "A running header on every page. With a firstHeader, every page but "
-                                "the first; with an evenHeader, the odd pages."
+                                "A running header on every page: a one-line band, or blocks (a letterhead "
+                                "with a logo). With a firstHeader, every page but the first; with an "
+                                "evenHeader, the odd pages."
                             ),
                         },
                         "footer": {
-                            "$ref": "#/$defs/band",
+                            "oneOf": [{"$ref": "#/$defs/band"}, {"$ref": "#/$defs/blocksBand"}],
                             "description": (
                                 "A running footer on every page -- where a multi-page document "
                                 "carries its page numbers. With a firstFooter, every page but the "
@@ -401,15 +405,15 @@ class Schema:
                             ),
                         },
                         "firstHeader": {
-                            "oneOf": [{"$ref": "#/$defs/band"}, {"$ref": "#/$defs/emptyBand"}],
+                            "oneOf": [{"$ref": "#/$defs/band"}, {"$ref": "#/$defs/blocksBand"}],
                             "description": (
                                 "The header of the FIRST page only, in place of header there (Word's "
-                                '"Different first page"). {"blocks": []} leaves page one with no '
-                                "header when header is set."
+                                '"Different first page"): a letterhead on page one, a plainer header '
+                                'after. {"blocks": []} leaves page one with no header when header is set.'
                             ),
                         },
                         "firstFooter": {
-                            "oneOf": [{"$ref": "#/$defs/band"}, {"$ref": "#/$defs/emptyBand"}],
+                            "oneOf": [{"$ref": "#/$defs/band"}, {"$ref": "#/$defs/blocksBand"}],
                             "description": (
                                 "The footer of the first page only, in place of footer there. Without "
                                 'it the footer is on the first page too. {"blocks": []} leaves page '
@@ -417,14 +421,14 @@ class Schema:
                             ),
                         },
                         "evenHeader": {
-                            "oneOf": [{"$ref": "#/$defs/band"}, {"$ref": "#/$defs/emptyBand"}],
+                            "oneOf": [{"$ref": "#/$defs/band"}, {"$ref": "#/$defs/blocksBand"}],
                             "description": (
-                                "The header of even pages (Word's 'Different odd and even pages'); "
+                                'The header of even pages (Word\'s "Different odd and even pages"); '
                                 "header is then the odd pages'. For a bound, two-sided document."
                             ),
                         },
                         "evenFooter": {
-                            "oneOf": [{"$ref": "#/$defs/band"}, {"$ref": "#/$defs/emptyBand"}],
+                            "oneOf": [{"$ref": "#/$defs/band"}, {"$ref": "#/$defs/blocksBand"}],
                             "description": (
                                 "The footer of even pages; footer is then the odd pages'. Without it "
                                 "the footer is on even pages too."
@@ -786,7 +790,7 @@ class Schema:
                                     {"$ref": "#/$defs/block"},
                                     {
                                         "not": {
-                                            "properties": {"type": {"enum": ["chart", "pageBreak"]}},
+                                            "properties": {"type": {"enum": ["chart", "pageBreak", "toc", "columnBreak", "shape"]}},
                                             "required": ["type"],
                                         }
                                     },
@@ -796,16 +800,36 @@ class Schema:
                     },
                 },
                 "band": band,
-                "emptyBand": {
+                "blocksBand": {
                     "type": "object",
                     "required": ["blocks"],
                     "additionalProperties": False,
                     "description": (
-                        'An empty header or footer: {"blocks": []} as a first or even band leaves '
-                        "that page with none. (PHP's {blocks} band with content is not in this port "
-                        "yet; only the empty one is.)"
+                        "A running header or footer that holds blocks -- the body's own vocabulary less chart "
+                        "and pageBreak (at any depth) -- for what one line cannot: a logo, an address over "
+                        'several lines, a table. e.g. {"blocks": [{"type": "image", "src": '
+                        '"data:image/png;base64,...", "widthPx": 140}, {"type": "paragraph", "align": "right", '
+                        '"runs": [{"text": "Acme Ltd, 1 Example Street", "size": 9}]}]}. In run text the field '
+                        "tokens are live fields, as in a band ({page}, {pages}, {date:yyyy-MM-dd} ...). Never "
+                        "mixed with left/center/right/size/color. Images: PNG or JPEG data URLs whose bytes "
+                        "match, each at most 16 MiB, at most 32 MiB across the header and footer."
                     ),
-                    "properties": {"blocks": {"type": "array", "maxItems": 0}},
+                    "properties": {
+                        "blocks": {
+                            "type": "array",
+                            "items": {
+                                "allOf": [
+                                    {"$ref": "#/$defs/block"},
+                                    {
+                                        "not": {
+                                            "properties": {"type": {"enum": ["chart", "pageBreak", "toc", "columnBreak", "shape"]}},
+                                            "required": ["type"],
+                                        }
+                                    },
+                                ]
+                            },
+                        },
+                    },
                 },
                 "block": {"oneOf": list(blocks.values())},
             },

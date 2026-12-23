@@ -350,11 +350,6 @@ TEMPLATE_GAP = (
     "the option to apply to. PHP's `template` write option and `templateParts` (0.13.0, "
     "last-word#5) are unported."
 )
-BLOCKS_GAP = (
-    "a {blocks} header/footer with content: this port's bands are still the one-line "
-    "{left, center, right} kind (PHP 0.14.0, last-word#6, unported). An empty "
-    '{"blocks": []} variant IS supported and passes in 0063 / 0066.'
-)
 KNOWN_GAPS: dict[str, str] = {
     "0092-read-file-section-starts": (
         "a continuous section with columns: this port has no text columns and no continuous "
@@ -367,10 +362,6 @@ KNOWN_GAPS: dict[str, str] = {
     "0058-template-first-page-only-uses-its-first-part": TEMPLATE_GAP,
     "0059-template-first-page-only-document-first-wins": TEMPLATE_GAP,
     "0060-read-back-template-first-page-only": TEMPLATE_GAP,
-    "0061-first-header-parts": BLOCKS_GAP,
-    "0064-read-back-first-and-even": BLOCKS_GAP,
-    "0065-fixpoint-first-and-even-bands": BLOCKS_GAP,
-    "0069-field-tokens-in-a-blocks-band": BLOCKS_GAP,
 }
 
 

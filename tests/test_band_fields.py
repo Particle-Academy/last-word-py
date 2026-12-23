@@ -1,9 +1,8 @@
 """Word's standard fields in header and footer text, and `meta.author`.
 
 Case for case with PHP's `BandFieldsTest` (last-word 0.16.0, MOIC 2026-11-01),
-less the cases that put a token in a ``{blocks}`` band: this port's bands are
-still the one-line ``{left, center, right}`` kind (see the CHANGELOG's known
-gaps).
+less the cases that put a token in a ``{blocks}`` band, which are in
+``test_blocks_bands.py``.
 
 Grammar, in a band slot:
 

@@ -55,8 +55,6 @@ Block -> OOXML mapping:
 from __future__ import annotations
 
 import json
-import base64
-import binascii
 import io
 import os
 import re
@@ -66,7 +64,16 @@ from typing import Any
 
 from ..helpers import chart as chart_model
 from ..helpers import image_size
-from ..helpers.php import is_numeric, php_float, php_int, php_int_round, php_str, php_trim, php_truthy
+from ..helpers.php import (
+    is_numeric,
+    php_base64_decode,
+    php_float,
+    php_int,
+    php_int_round,
+    php_str,
+    php_trim,
+    php_truthy,
+)
 from ..schema.schema import Schema
 from . import chart_part
 from ..helpers.xml import attr as xml_attr
@@ -101,6 +108,10 @@ HEADER_FILL = "E7E7E7"
 #: verbatim with both mirrors (`SDT_TAG_CODE` / `SDT_TAG_QUOTE`).
 SDT_TAG_CODE = "lastword:code"
 SDT_TAG_QUOTE = "lastword:quote"
+
+#: The content control round a `{blocks}` header or footer, so one that is a single
+#: plain paragraph still reads back as blocks rather than as the one-line band.
+SDT_TAG_BAND = "lastword:band"
 
 #: Every zip entry's DOS timestamp. 1980-01-01 is the earliest a DOS date can
 #: express, and pinning it is what makes the container reproducible.
@@ -486,6 +497,11 @@ class DocxWriter:
         # `w:titlePg` / `w:evenAndOddHeaders`: the document has a first (even)
         # band of its own. (PHP also turns them on for a carried template part;
         # this port writes no template parts.)
+        # A `{blocks}` band's OWN relationships, by part name.
+        self._band_rels: dict[str, dict[str, dict[str, str]]] = {}
+        # True while a `{blocks}` header or footer renders: its field tokens are live,
+        # and it holds no footnote.
+        self._in_band = False
         self._field_section = "1"
         self._band_part_at: dict[str, str] = {}
         self._blank_part: dict[str, str] = {}
@@ -542,6 +558,8 @@ class DocxWriter:
         self._footnote_rels = {}
         self._footnote_rel_counter = 0
         self._in_footnote = False
+        self._in_band = False
+        self._band_rels = {}
 
         has_title = "title" in doc
         # meta.author (PHP 0.16.0) is dc:creator, beside the title in the core
@@ -577,6 +595,8 @@ class DocxWriter:
             parts.append(("word/settings.xml", self._build_settings().encode("utf-8")))
         for name, band_xml in self._bands.items():
             parts.append((f"word/{name}.xml", band_xml.encode("utf-8")))
+            if self._band_rels.get(name):
+                parts.append((f"word/_rels/{name}.xml.rels", self._rels_xml(self._band_rels[name]).encode("utf-8")))
         if self._footnotes:
             parts.append(("word/footnotes.xml", self._build_footnotes().encode("utf-8")))
             if self._footnote_rels:
@@ -889,8 +909,7 @@ class DocxWriter:
         if k > 0 and at in self._band_part_at:
             return self._band_part_at[at]
         name = f"{kind}{n if k == 0 else self._next_part[kind]}"
-        band = _band(spec)
-        xml = self._band_xml(kind, band) if band is not None else None
+        xml = self._slot_xml(name, kind, spec)
         if xml is None:
             if slot_type == "default" or not isinstance(spec, (dict, list)) or not has_default:
                 return None
@@ -934,6 +953,45 @@ class DocxWriter:
                     references += f'<w:{kind}Reference w:type="{slot_type}" r:id="{slots[slot_type]}"/>'
             seen.setdefault(kind, set()).update(slots)
         return references
+
+    def _slot_xml(self, name: str, kind: str, spec: Any) -> str | None:
+        """One of the document's band slots as a finished part, or None when it asks
+        for nothing (an empty `{blocks}` does): the `{blocks}` form, or the one-line
+        form. PHP `slotXml()`."""
+        if isinstance(spec, dict) and "blocks" in spec:
+            blocks = _iter_list(spec["blocks"])
+            return self._blocks_band_xml(name, kind, blocks) if blocks else None
+        band = _band(spec)
+        return self._band_xml(kind, band) if band is not None else None
+
+    def _blocks_band_xml(self, name: str, kind: str, blocks: list[Any]) -> str:
+        """A `{blocks}` header or footer, through the body's own block renderer, as a
+        complete part.
+
+        Rendered with the part's OWN relationships swapped in, so its images and links
+        register in `word/_rels/{name}.xml.rels`. Media share the document's counter,
+        so no media name or drawing id repeats in the package. PHP `blocksBandXml()`.
+        """
+        rels, counter = self._rels, self._rel_counter
+        self._rels, self._rel_counter = {}, 0
+        self._in_band = True
+        try:
+            content = self._render_blocks(blocks)
+        finally:
+            self._band_rels[name] = self._rels
+            self._in_band = False
+            self._rels, self._rel_counter = rels, counter
+        # A block container must end in a paragraph, as a table cell must.
+        if not content.endswith(("</w:p>", "<w:p/>")):
+            content += "<w:p/>"
+        tag = "w:hdr" if kind == "header" else "w:ftr"
+        return (
+            xml_declaration()
+            + f'<{tag} xmlns:w="{NS_W}" xmlns:r="{NS_R}" xmlns:wp="{NS_WP}" xmlns:a="{NS_A}" xmlns:pic="{NS_PIC}">'
+            + f'<w:sdt><w:sdtPr><w:tag w:val="{SDT_TAG_BAND}"/></w:sdtPr><w:sdtContent>'
+            + content
+            + f"</w:sdtContent></w:sdt></{tag}>"
+        )
 
     def _band_xml(self, kind: str, band: dict[str, Any]) -> str:
         """One paragraph: left, TAB, centre, TAB, right (mirrors PHP DocxWriter::bandXml)."""
@@ -1038,8 +1096,8 @@ class DocxWriter:
     def _render_footnote_run(self, run: dict[str, Any]) -> str:
         """A footnote run: its blocks rendered into the next footnote, and the reference run that marks it.
 
-        Nothing inside another footnote, and nothing for a footnote with no
-        blocks to render (validation refuses both). The blocks render with the
+        Nothing in a header, a footer or another footnote, and nothing for a footnote
+        with no blocks to render (validation refuses them all). The blocks render with the
         footnote part's OWN relationships swapped in, so a link or image in a
         footnote registers in word/_rels/footnotes.xml.rels. Media share the
         document's counter, so names and drawing ids stay unique across the
@@ -1047,7 +1105,7 @@ class DocxWriter:
         """
         note = run.get("footnote")
         blocks = _iter_list(note.get("blocks")) if isinstance(note, dict) else []
-        if self._in_footnote or not blocks:
+        if self._in_band or self._in_footnote or not blocks:
             return ""
 
         rels, counter = self._rels, self._rel_counter
@@ -1125,8 +1183,10 @@ class DocxWriter:
             if not isinstance(block, dict):
                 continue
             block_type = block.get("type")
+            if self._in_band and block_type in Schema.BAND_REFUSED_TYPES:
+                continue  # validation refuses these in a band; unvalidated, they are nothing
             if self._in_footnote and block_type in Schema.FOOTNOTE_REFUSED_TYPES:
-                continue  # validation refuses these in a footnote; unvalidated, they are nothing
+                continue  # likewise in a footnote
             # OOXML MERGES adjacent tables -- without this pad two tables become
             # one in Word, which is data loss, not styling. Both readers
             # recognise and drop content-free paragraphs.
@@ -1509,13 +1569,8 @@ class DocxWriter:
         match = _DATA_URL_RE.match(src)
         if match is None:
             return None
-        try:
-            # `validate=True` mirrors PHP's strict base64_decode; whitespace is
-            # tolerated there but not by Python, so strip it first.
-            raw = base64.b64decode(re.sub(r"\s", "", match.group(2)), validate=True)
-        except (binascii.Error, ValueError):
-            return None
-        if raw == b"":
+        raw = php_base64_decode(match.group(2))
+        if not raw:
             return None
         ext = "png" if match.group(1) == "png" else "jpeg"
         return ext, raw
@@ -1592,6 +1647,22 @@ class DocxWriter:
         return xml
 
     def _render_run(self, run: dict[str, Any]) -> str:
+        r_pr = self._r_pr_inner(run)
+        text = php_str(run.get("text", ""))
+        open_run = "<w:r>" + (f"<w:rPr>{r_pr}</w:rPr>" if r_pr != "" else "")
+
+        # In a `{blocks}` band the field tokens are live fields, as in a band's slots,
+        # every piece in this run's formatting. In the body they are literal text.
+        if self._in_band and Schema.FIELD_TOKEN.search(text) is not None:
+            return "".join(
+                self._field_runs(piece, open_run) if isinstance(piece, dict) else open_run + _run_body(piece) + "</w:r>"
+                for piece in Schema.split_field_tokens(text)
+            )
+        return open_run + _run_body(text) + "</w:r>"
+
+    @staticmethod
+    def _r_pr_inner(run: dict[str, Any]) -> str:
+        """A run's rPr children, without the wrapper: "" for a plain run."""
         # rPr children in CT_RPr schema order -- it is an xsd:sequence, so this
         # is the schema's order and not a preference:
         # rStyle, rFonts, b, i, smallCaps, strike, color, spacing, sz, szCs, u, shd
@@ -1636,19 +1707,7 @@ class DocxWriter:
             r_pr += '<w:u w:val="single"/>'
         # Exact-hex highlight via run shading -- w:highlight only takes named
         # colors; the reader maps both back to `highlight`.
-        r_pr += _shading_xml(run.get("highlight"))
-
-        text = php_str(run.get("text", "")).replace("\r\n", "\n")
-        body = ""
-        for i, part in enumerate(text.split("\n")):
-            if i > 0:
-                body += "<w:br/>"
-            if part != "":
-                body += '<w:t xml:space="preserve">' + xml_text(part) + "</w:t>"
-        if body == "":
-            body = '<w:t xml:space="preserve"></w:t>'
-
-        return "<w:r>" + (f"<w:rPr>{r_pr}</w:rPr>" if r_pr != "" else "") + body + "</w:r>"
+        return r_pr + _shading_xml(run.get("highlight"))
 
     # ─── Static parts ────────────────────────────────────────────────────
 
@@ -1826,6 +1885,17 @@ def _zip_parts(parts: list[tuple[str, bytes]]) -> bytes:
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, payload)
     return buffer.getvalue()
+
+
+def _run_body(text: str, tag: str = "t") -> str:
+    """Run text as w:t pieces (w:delText in a deletion), a line break as w:br."""
+    body = ""
+    for i, part in enumerate(text.replace("\r\n", "\n").split("\n")):
+        if i > 0:
+            body += "<w:br/>"
+        if part != "":
+            body += f'<w:{tag} xml:space="preserve">' + xml_text(part) + f"</w:{tag}>"
+    return body or f'<w:{tag} xml:space="preserve"></w:{tag}>'
 
 
 def _nn(value: Any, default: Any) -> Any:

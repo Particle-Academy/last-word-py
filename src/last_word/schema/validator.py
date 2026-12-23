@@ -23,12 +23,14 @@ from typing import Any
 
 from ..helpers.chart import SUPPORTED_TYPES as SUPPORTED_CHART_TYPES
 from ..helpers.chart import point_value
-from ..helpers.php import debug_type, is_list, is_numeric, php_float, php_int
+from ..helpers.php import debug_type, is_list, is_numeric, php_base64_decode, php_float, php_int
+from ..writer import template_section
 from .schema import Schema
 
 _HEX6 = re.compile(r"^#[0-9A-Fa-f]{6}$")
 _IMAGE_SRC = re.compile(r"^data:image/(png|jpe?g);base64,")
 _HEX_BAND_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+_BAND_IMAGE = re.compile(r"^data:image/(png|jpe?g);base64,(.*)$", re.DOTALL)
 
 
 def _error(path: str, message: str) -> dict[str, str]:
@@ -269,10 +271,10 @@ def _check_paragraph_props(block: dict, path: str, errors: list[dict[str, str]])
     _check_borders(block.get("borders"), f"{path}.borders", "borders", BOX_EDGES, errors)
 
 
-#: How deep `_refuse_in_footnote` follows quotes and cells. PHP borrows
-#: `Portable::MAX_DEPTH` (64) for this walk; this port has no Portable, so the
-#: number is carried here.
-_FOOTNOTE_REFUSE_MAX_DEPTH = 64
+#: How deep the walks that refuse a block type follow quotes and cells. PHP borrows
+#: `Portable::MAX_DEPTH` (64) for them; this port has no Portable, so the number is
+#: carried here.
+_REFUSE_MAX_DEPTH = 64
 
 
 def is_meta_object(meta: Any) -> bool:
@@ -330,54 +332,22 @@ def _check_frame_number(value: Any, path: str, label: str, positive: bool, error
         errors.append(_error(path, f"{label} is out of range"))
 
 
-def _validate_blocks_variant(band: dict, kind: str, errors: list[dict[str, str]], at: str = "page") -> None:
-    """A first or even band in the `{blocks}` form.
-
-    The mixing and list checks are PHP's `validateBlocksBand()`, message for
-    message. The last is this port's own: its bands are one-line, so the only
-    `{blocks}` band it can write is the EMPTY one (a blank page). A variant with
-    content is refused rather than written as something it does not say.
-    `page.header` / `page.footer` are not checked here, exactly as before
-    0.9.0, so no document that validated before stops validating.
-    """
-    mixed = [k for k in ("left", "center", "right", "size", "color") if k in band]
-    if mixed:
-        errors.append(
-            _error(
-                f"{at}.{kind}",
-                f"page {kind} is either {{left, center, right, size, color}} or {{blocks}}, never both "
-                f"(found blocks with {', '.join(mixed)})",
-            )
-        )
-    blocks = band["blocks"]
-    if not is_list(blocks):
-        errors.append(_error(f"{at}.{kind}.blocks", f"page {kind} blocks must be a list of block objects"))
-        return
-    if blocks:
-        errors.append(
-            _error(
-                f"{at}.{kind}.blocks",
-                f"page {kind} with blocks is not supported by this port yet: write a one-line band "
-                f'({{left?, center?, right?}}), or {{"blocks": []}} for a blank page',
-            )
-        )
-
-
 class Validator:
     """Mirrors `LastWord\\Schema\\Validator`."""
 
     def __init__(self) -> None:
-        # Where the blocks being validated live: the body, or a footnote. A
-        # footnote run is refused inside a footnote -- Word has none. (PHP has
-        # a third context, a `{blocks}` header or footer; this port's bands are
-        # one-line slots that hold no runs, so there is no run there to refuse.)
+        # Where the blocks being validated live: 'body', 'band' (a `{blocks}` header
+        # or footer) or 'footnote'. Word has no footnote in either of the last two.
         self._context = "body"
+        # Bytes of the pictures in the document's headers and footers so far.
+        self._band_media = 0
         # A break's path => the document as its stretch sees it.
         self._stretch_at: dict[str, dict[str, Any]] = {}
 
     def validate(self, doc: Any) -> list[dict[str, str]]:
         errors: list[dict[str, str]] = []
         self._context = "body"
+        self._band_media = 0
 
         if not isinstance(doc, dict):
             # PHP's signature takes an array, so this case cannot arise there.
@@ -448,12 +418,14 @@ class Validator:
             if band is None:
                 continue
             if not isinstance(band, (dict, list)):
-                errors.append(_error(f"{at}.{kind}", f"page {kind} must be an object ({{left?, center?, right?, size?, color?}})"))
+                errors.append(
+                    _error(f"{at}.{kind}", f"page {kind} must be an object ({{left?, center?, right?, size?, color?}} or {{blocks}})")
+                )
                 continue
             if isinstance(band, list):
                 continue
-            if kind not in ("header", "footer") and "blocks" in band:
-                _validate_blocks_variant(band, kind, errors, at)
+            if "blocks" in band:
+                self._validate_blocks_band(band, kind, at, errors)
                 continue
             for slot in ("left", "center", "right"):
                 if band.get(slot) is not None and not isinstance(band[slot], str):
@@ -465,6 +437,66 @@ class Validator:
             if color is not None and not (isinstance(color, str) and _HEX_BAND_RE.match(color)):
                 errors.append(_error(f"{at}.{kind}.color", f"page {kind} color must be #RRGGBB"))
         _validate_page_decoration(page, view, at, errors)
+
+    def _validate_blocks_band(self, band: dict, kind: str, at: str, errors: list[dict[str, str]]) -> None:
+        """A `{blocks}` header or footer: never mixed with the slot form, the body's
+        rules for every block, nothing `Schema.BAND_REFUSED_TYPES` at any depth, and
+        every picture's BYTES checked, under a cap each and a cap across the bands.
+        PHP `validateBlocksBand()`."""
+        mixed = [k for k in ("left", "center", "right", "size", "color") if k in band]
+        if mixed:
+            errors.append(
+                _error(
+                    f"{at}.{kind}",
+                    f"page {kind} is either {{left, center, right, size, color}} or {{blocks}}, never both "
+                    f"(found blocks with {', '.join(mixed)})",
+                )
+            )
+        blocks = band["blocks"]
+        path = f"{at}.{kind}.blocks"
+        if not is_list(blocks):
+            errors.append(_error(path, f"page {kind} blocks must be a list of block objects"))
+            return
+        outer, self._context = self._context, "band"
+        try:
+            for i, block in enumerate(blocks):
+                if isinstance(block, dict) and block.get("type") in Schema.BAND_REFUSED_TYPES:
+                    continue  # refused below; its own rules are beside the point
+                self._validate_block(block, f"{path}[{i}]", errors)
+        finally:
+            self._context = outer
+        self._validate_band_content(blocks, path, errors)
+
+    def _validate_band_content(self, blocks: list, path: str, errors: list[dict[str, str]], depth: int = 0) -> None:
+        if depth > _REFUSE_MAX_DEPTH:
+            return
+        for i, block in enumerate(blocks):
+            if not isinstance(block, dict):
+                continue
+            at = f"{path}[{i}]"
+            block_type = block.get("type")
+            if block_type in Schema.BAND_REFUSED_TYPES:
+                errors.append(_error(f"{at}.type", f"a header or footer cannot hold a {block_type} block"))
+                continue
+            if block_type == "image" and isinstance(block.get("src"), str):
+                self._validate_band_image(block["src"], f"{at}.src", errors)
+            for inner, inner_at in _inner_blocks(block, at):
+                self._validate_band_content(inner, inner_at, errors, depth + 1)
+
+    def _validate_band_image(self, src: str, at: str, errors: list[dict[str, str]]) -> None:
+        match = _BAND_IMAGE.match(src)
+        if match is None:
+            return  # refused as an image already
+        data = php_base64_decode(match.group(2))
+        if data is None or not template_section.looks_like("png" if match.group(1) == "png" else "jpeg", data):
+            errors.append(_error(at, "a header or footer image must be PNG or JPEG bytes matching its data URL type"))
+            return
+        if len(data) > template_section.MEDIA_LIMIT:
+            errors.append(_error(at, f"a header or footer image is over {template_section.MEDIA_LIMIT} bytes"))
+            return
+        self._band_media += len(data)
+        if self._band_media > template_section.MEDIA_TOTAL_LIMIT:
+            errors.append(_error(at, f"header and footer images together are over {template_section.MEDIA_TOTAL_LIMIT} bytes"))
 
     # ─── Blocks ──────────────────────────────────────────────────────────
 
@@ -758,12 +790,6 @@ class Validator:
                     )
             if run.get("link") is not None and not isinstance(run["link"], str):
                 errors.append(_error(f"{run_path}.link", "run link must be a string URL"))
-            if run.get("font") is not None and not isinstance(run["font"], str):
-                errors.append(_error(f"{run_path}.font", "run font must be a font family name"))
-            _check_number(run.get("size"), f"{run_path}.size", "run size", errors, True)
-            _check_number(
-                run.get("letterSpacing"), f"{run_path}.letterSpacing", "run letterSpacing", errors
-            )
             for color_key in ("color", "highlight"):
                 value = run.get(color_key)
                 if value is not None and (
@@ -775,7 +801,10 @@ class Validator:
                             f"run {color_key} must be a #RRGGBB hex string",
                         )
                     )
-
+            if run.get("font") is not None and not isinstance(run["font"], str):
+                errors.append(_error(f"{run_path}.font", "run font must be a font family name"))
+            _check_number(run.get("size"), f"{run_path}.size", "run size", errors, True)
+            _check_number(run.get("letterSpacing"), f"{run_path}.letterSpacing", "run letterSpacing", errors)
 
     def _validate_footnote(self, run: dict, run_path: str, errors: list[dict[str, str]]) -> None:
         """A footnote run: `{"text": "", "footnote": {"blocks": [...]}}`.
@@ -784,6 +813,9 @@ class Validator:
         `Schema.FOOTNOTE_REFUSED_TYPES` at any depth.
         """
         at = f"{run_path}.footnote"
+        if self._context == "band":
+            errors.append(_error(at, "a header or footer cannot hold a footnote"))
+            return
         if self._context == "footnote":
             errors.append(_error(at, "a footnote cannot hold a footnote"))
             return
@@ -831,7 +863,7 @@ class Validator:
     def _refuse_in_footnote(
         self, blocks: list, path: str, errors: list[dict[str, str]], depth: int = 0
     ) -> None:
-        if depth > _FOOTNOTE_REFUSE_MAX_DEPTH:
+        if depth > _REFUSE_MAX_DEPTH:
             return
         for i, block in enumerate(blocks):
             if not isinstance(block, dict):
@@ -841,16 +873,22 @@ class Validator:
             if block_type in Schema.FOOTNOTE_REFUSED_TYPES:
                 errors.append(_error(f"{at}.type", f"a footnote cannot hold a {block_type} block"))
                 continue
-            if block_type == "quote" and isinstance(block.get("blocks"), list):
-                self._refuse_in_footnote(block["blocks"], f"{at}.blocks", errors, depth + 1)
-            if block_type == "table" and isinstance(block.get("rows"), list):
-                for r, row in enumerate(block["rows"]):
-                    cells = row.get("cells") if isinstance(row, dict) else None
-                    for c, cell in enumerate(cells if isinstance(cells, list) else []):
-                        if isinstance(cell, dict) and isinstance(cell.get("blocks"), list):
-                            self._refuse_in_footnote(
-                                cell["blocks"], f"{at}.rows[{r}].cells[{c}].blocks", errors, depth + 1
-                            )
+            for inner, inner_at in _inner_blocks(block, at):
+                self._refuse_in_footnote(inner, inner_at, errors, depth + 1)
+
+
+def _inner_blocks(block: dict, at: str) -> list[tuple[list, str]]:
+    """The block lists a quote or a table holds, each with its path."""
+    if block.get("type") == "quote" and isinstance(block.get("blocks"), list):
+        return [(block["blocks"], f"{at}.blocks")]
+    out: list[tuple[list, str]] = []
+    if block.get("type") == "table" and isinstance(block.get("rows"), list):
+        for r, row in enumerate(block["rows"]):
+            cells = row.get("cells") if isinstance(row, dict) else None
+            for c, cell in enumerate(cells if isinstance(cells, list) else []):
+                if isinstance(cell, dict) and isinstance(cell.get("blocks"), list):
+                    out.append((cell["blocks"], f"{at}.rows[{r}].cells[{c}].blocks"))
+    return out
 
 
 def _level_text(level: Any) -> str:

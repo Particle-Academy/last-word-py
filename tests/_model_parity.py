@@ -7,8 +7,9 @@ order), what `validate_and_repair` makes of the document, `describe`,
 `file_problems()` does the read half for files neither engine wrote. A feature's
 parity test is then a table of documents and one assertion.
 
-Answers are compared as the JSON PHP prints (`php_json_view`): key order, int
-versus float and list-or-object all count.
+Answers are compared as the JSON PHP prints (`php_json_view`): key order and
+list-or-object count. A whole number is one whether an engine holds it as an int or
+a float, as it is in the JSON both write by default.
 """
 
 from __future__ import annotations
@@ -24,7 +25,15 @@ from tests import _oracle
 
 
 def _text(value: Any) -> str:
-    return json.dumps(php_json_view(value), ensure_ascii=False, indent=1)
+    return json.dumps(_whole(php_json_view(value)), ensure_ascii=False, indent=1)
+
+
+def _whole(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _whole(one) for key, one in value.items()}
+    if isinstance(value, list):
+        return [_whole(one) for one in value]
+    return int(value) if isinstance(value, float) and value.is_integer() else value
 
 
 def _attempt(call: Callable[[], Any]) -> Any:

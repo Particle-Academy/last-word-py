@@ -14,6 +14,7 @@ one-pixel disagreement on exactly the values a test picks.
 
 from __future__ import annotations
 
+import base64
 import math
 import re
 from typing import Any
@@ -115,6 +116,24 @@ def php_str(value: Any) -> str:
         # PHP's default `precision` ini is 14 significant digits.
         return f"{value:.14G}"
     return str(value)
+
+
+def php_base64_decode(value: str) -> bytes | None:
+    """PHP's strict `base64_decode($value, true)`, or None where it returns false.
+
+    Whitespace is skipped and the padding may be left off, both of which Python's
+    `validate=True` refuses; anything else outside the alphabet, data after padding,
+    and wrong padding are refused by both.
+    """
+    data = value.translate({32: None, 9: None, 10: None, 13: None})
+    body = data.rstrip("=")
+    pad = len(data) - len(body)
+    if len(body) % 4 == 1 or (pad > 0 and (pad > 2 or len(data) % 4 != 0)) or not data.isascii():
+        return None
+    try:
+        return base64.b64decode(body + "=" * (-len(body) % 4), validate=True)
+    except ValueError:
+        return None
 
 
 def php_trim(value: str) -> str:
