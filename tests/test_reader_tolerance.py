@@ -153,9 +153,10 @@ def test_deeply_nested_tables_degrade_instead_of_exhausting_the_stack() -> None:
     """Python's frame limit is reached long before the peers' would be.
 
     A hostile file must not turn "never throws on strange XML" into a
-    RecursionError, so the block walk carries an explicit depth cap.
+    RecursionError, so the block walk carries an explicit depth cap. 80 tables are
+    past that cap (64) and within the 257 elements a part may nest.
     """
-    depth = 400
+    depth = 80
     inner = "<w:p><w:r><w:t>deep</w:t></w:r></w:p>"
     for _ in range(depth):
         inner = f"<w:tbl><w:tr><w:tc>{inner}</w:tc></w:tr></w:tbl>"
@@ -172,11 +173,26 @@ def test_deeply_nested_tables_degrade_instead_of_exhausting_the_stack() -> None:
     assert doc["blocks"][0]["type"] == "table"
 
 
-def test_thousands_of_nested_inline_wrappers_do_not_exhaust_the_stack() -> None:
-    """The inline walk is fully iterative for the same reason."""
+def _nested_wrappers(depth: int) -> str:
     inner = "<w:r><w:t>survived</w:t></w:r>"
-    for _ in range(2000):
+    for _ in range(depth):
         inner = f"<w:smartTag>{inner}</w:smartTag>"
+    return inner
+
+
+def test_a_document_nested_past_the_part_limit_is_refused_loudly() -> None:
+    """2000 wrappers used to be walked; the part limit (257, PHP's) refuses them first."""
+    document_xml = (
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f"<w:body><w:p>{_nested_wrappers(2000)}</w:p></w:body></w:document>"
+    )
+    with pytest.raises(RuntimeError, match="Could not parse"):
+        last_word.read(build_minimal_docx(document_xml))
+
+
+def test_hundreds_of_nested_inline_wrappers_do_not_exhaust_the_stack() -> None:
+    """The inline walk is fully iterative for the same reason."""
+    inner = _nested_wrappers(250)
 
     document_xml = (
         '<?xml version="1.0" encoding="UTF-8"?>'
