@@ -78,7 +78,9 @@ from ..helpers.php import (
 )
 from ..schema import revisions, run_walk, shapes
 from ..schema.schema import Schema
-from . import chart_part, comments_part, shape_xml
+from . import chart_part, comments_part, shape_xml, template_section
+from .docx_template import DocxTemplate
+from .template_section import TemplateSection
 from ..helpers.xml import attr as xml_attr
 from ..helpers.xml import declaration as xml_declaration
 from ..helpers.xml import text as xml_text
@@ -186,7 +188,7 @@ def _hex(value: Any) -> str | None:
 _SLOT_NUMBERS = {"default": 1, "first": 2, "even": 3}
 
 #: The number the first part of a later stretch takes: past the first stretch's
-#: slots, as PHP's is past a template's (`DocxWriter::LATER_PART_NUMBER`).
+#: slots, and past `template_section.FIRST_PAGE_ONLY_NUMBER`.
 _LATER_PART_NUMBER = 5
 
 #: A section break's dedicated paragraph takes as little of the page it ends as Word allows.
@@ -322,20 +324,31 @@ def _columns_xml(columns: Any, text_twips: int) -> tuple[str, int]:
     return xml + "</w:cols>", max(1, min(widths))
 
 
-def page_geometry(page: Any) -> dict[str, Any]:
+def page_geometry(page: Any, base: dict[str, Any] | None = None) -> dict[str, Any]:
     """Page size, margins and the header / footer distances, in twips.
 
     The distances are `margins.header` / `margins.footer` (Word keeps them on
     w:pgMar too), 720 when absent. Unsigned in OOXML (ST_TwipsMeasure): an
-    unvalidated negative is 0. PHP's `pageGeometry()` also takes a template's
-    section as a base the document overrides field by field; this port has no
-    template writing, so the base is always the default.
+    unvalidated negative is 0. `base` is a template's section geometry, which the
+    document overrides field by field; the gutter, which the model has no field for,
+    is the template's. PHP `pageGeometry()`.
     """
     page = page if isinstance(page, dict) else {}
-    size = page.get("size").lower() if isinstance(page.get("size"), str) else "letter"
-    width, height = PAGE_SIZES.get(size, PAGE_SIZES["letter"])
+    base = base or {}
+    base_w, base_h = base.get("w"), base.get("h")
+    base_landscape = False
+    if isinstance(page.get("size"), str) or base_w is None or base_h is None:
+        size = page["size"].lower() if isinstance(page.get("size"), str) else "letter"
+        width, height = PAGE_SIZES.get(size, PAGE_SIZES["letter"])
+    else:
+        # The template's own shape, held portrait so orientation applies to it the
+        # same way it applies to a named size.
+        width, height = min(base_w, base_h), max(base_w, base_h)
+        base_landscape = base["landscape"] or base_w > base_h
 
-    orientation = "landscape" if page.get("orientation") == "landscape" else "portrait"
+    orientation = page.get("orientation")
+    if orientation not in ("landscape", "portrait"):
+        orientation = "landscape" if base_landscape else "portrait"
     if orientation == "landscape":
         # Swapping the axes without w:orient gives a page that is the right
         # shape and prints portrait. Both are required.
@@ -343,13 +356,16 @@ def page_geometry(page: Any) -> dict[str, Any]:
 
     margins = page.get("margins") if isinstance(page.get("margins"), dict) else {}
 
+    def inherited(key: str, default: int) -> int:
+        return default if base.get(key) is None else base[key]
+
     def side(key: str) -> int:
         value = _twips(margins.get(key))
-        return 1440 if value is None else value
+        return inherited(key, 1440) if value is None else value
 
     def distance(key: str) -> int:
         value = _twips(margins.get(key))
-        return 720 if value is None else max(0, value)
+        return inherited(key, 720) if value is None else max(0, value)
 
     return {
         "w": width,
@@ -360,6 +376,7 @@ def page_geometry(page: Any) -> dict[str, Any]:
         "left": side("left"),
         "header": distance("header"),
         "footer": distance("footer"),
+        "gutter": inherited("gutter", 0),
         "orientation": orientation,
     }
 
@@ -565,7 +582,14 @@ def _layout_rows(rows: list[dict[str, Any]]) -> tuple[list[list[dict[str, Any]]]
 class DocxWriter:
     """Mirrors `LastWord\\Writer\\DocxWriter`."""
 
-    def __init__(self) -> None:
+    def __init__(self, template: DocxTemplate | None = None) -> None:
+        # The house template this document is rendered onto, or None for the built-in look.
+        self._template = template
+        # The kinds ("header" | "footer") whose parts come from the template's section
+        # rather than the document's own band.
+        self._template_kinds: list[str] = []
+        # Added to every wp:docPr id: the largest a template's letterhead parts use.
+        self._drawing_id_offset = 0
         # Relationships beyond styles(rId1) + numbering(rId2), keyed by rId.
         self._rels: dict[str, dict[str, str]] = {}
         # Media files queued for the archive, keyed by archive path.
@@ -586,8 +610,7 @@ class DocxWriter:
         # relationship id `rId{Kind}{n}`. Empty when none were asked for.
         self._bands: dict[str, str] = {}
         # `w:titlePg` / `w:evenAndOddHeaders`: the document has a first (even)
-        # band of its own. (PHP also turns them on for a carried template part;
-        # this port writes no template parts.)
+        # band of its own, or a carried template part needs it.
         # A `{blocks}` band's OWN relationships, by part name.
         self._band_rels: dict[str, dict[str, dict[str, str]]] = {}
         # True while a `{blocks}` header or footer renders: its field tokens are live,
@@ -660,7 +683,12 @@ class DocxWriter:
         """Build the DOCX archive and return its bytes."""
         self._rels = {}
         self._media_files = {}
-        self._rel_counter = 2
+        # rId1 = styles, rId2 = numbering, rId3 = the template's theme when there is one.
+        themed = self._template is not None and self._template.theme is not None
+        self._rel_counter = 3 if themed else 2
+        section = self._template.section if self._template is not None else None
+        # Drawing ids are unique across the package, the letterhead's parts included.
+        self._drawing_id_offset = section.max_drawing_id if section is not None else 0
         self._image_counter = 0
         self._charts = []
         self._ordered_list_count = 0
@@ -714,15 +742,24 @@ class DocxWriter:
                 )
             )
         parts.append(("word/document.xml", document_xml.encode("utf-8")))
-        styles = self._build_styles(doc, bool(self._footnotes), self._comments.has())
-        parts.append(("word/styles.xml", styles.encode("utf-8")))
+        parts.append(("word/styles.xml", self._build_styles(doc)))
         parts.append(("word/numbering.xml", self._build_numbering().encode("utf-8")))
         if self._has_settings:
             parts.append(("word/settings.xml", self._build_settings().encode("utf-8")))
+        if themed:
+            # The theme travels WITH the styles: a style naming a theme colour or font
+            # resolves against whatever theme is in the package.
+            parts.append(("word/theme/theme1.xml", self._template.theme))
         for name, band_xml in self._bands.items():
             parts.append((f"word/{name}.xml", band_xml.encode("utf-8")))
             if self._band_rels.get(name):
                 parts.append((f"word/_rels/{name}.xml.rels", self._rels_xml(self._band_rels[name]).encode("utf-8")))
+        # The template's letterhead parts, byte for byte, each followed by its own
+        # regenerated relationships.
+        for name, carried in self._template_parts().items():
+            parts.append((name, carried["xml"]))
+            if carried["rels"] is not None:
+                parts.append((f"word/_rels/{name[len('word/'):]}.rels", carried["rels"].encode("utf-8")))
         if self._footnotes:
             parts.append(("word/footnotes.xml", self._build_footnotes().encode("utf-8")))
             if self._footnote_rels:
@@ -736,8 +773,8 @@ class DocxWriter:
         parts.append(
             ("word/_rels/document.xml.rels", self._build_document_rels().encode("utf-8"))
         )
-        for archive_path, raw in self._media_files.items():
-            parts.append((archive_path, raw))
+        parts.extend(self._media_files.items())
+        parts.extend(self._template_media().items())
         for n, chart in enumerate(self._charts, start=1):
             parts.append((f"word/charts/chart{n}.xml", chart["xml"].encode("utf-8")))
             parts.append((f"word/charts/_rels/chart{n}.xml.rels", chart["rels"].encode("utf-8")))
@@ -749,6 +786,24 @@ class DocxWriter:
             )
 
         return _zip_parts(parts)
+
+    # ─── Template section (letterhead) ───────────────────────────────────
+
+    def _template_parts(self) -> dict[str, dict[str, Any]]:
+        """The carried template header and footer parts, output path -> part: headers,
+        then footers, each in reference order."""
+        out: dict[str, dict[str, Any]] = {}
+        for kind in self._template_kinds:
+            out.update(self._template.section.parts.get(kind, {}))
+        return out
+
+    def _template_media(self) -> dict[str, bytes]:
+        """Media the carried parts use, output path -> bytes, in number order. Media of a
+        kind the document replaced with its own band is not included."""
+        out: dict[str, bytes] = {}
+        for kind in self._template_kinds:
+            out.update(self._template.section.media.get(kind, {}))
+        return dict(sorted(out.items(), key=lambda item: template_section.media_number(item[0])))
 
     # ─── Parts ───────────────────────────────────────────────────────────
 
@@ -771,6 +826,11 @@ class DocxWriter:
                 '<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-'
                 'officedocument.spreadsheetml.sheet"/>'
             )
+        # A Default per extension the template's media brings that png / jpeg do not
+        # cover: an image with no declared type is a package Word cannot read.
+        extensions = {name.rpartition(".")[2] for name in self._template_media()} - {"png", "jpeg"}
+        for ext in sorted(extensions):
+            xml += f'<Default Extension="{ext}" ContentType="{template_section.MEDIA[ext]}"/>'
         xml += (
             '<Override PartName="/word/document.xml" ContentType="application/vnd.'
             'openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
@@ -788,7 +848,12 @@ class DocxWriter:
                 '<Override PartName="/word/settings.xml" ContentType="application/vnd.'
                 'openxmlformats-officedocument.wordprocessingml.settings+xml"/>'
             )
-        for name in self._bands:
+        if self._template is not None and self._template.theme is not None:
+            xml += (
+                '<Override PartName="/word/theme/theme1.xml" ContentType="application/vnd.'
+                'openxmlformats-officedocument.theme+xml"/>'
+            )
+        for name in [*self._bands, *(part[len("word/") : -len(".xml")] for part in self._template_parts())]:
             kind = "header" if name.startswith("header") else "footer"
             xml += (
                 f'<Override PartName="/word/{name}.xml" ContentType="application/vnd.'
@@ -870,6 +935,11 @@ class DocxWriter:
             '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/'
             'officeDocument/2006/relationships/numbering" Target="numbering.xml"/>'
         )
+        if self._template is not None and self._template.theme is not None:
+            xml += (
+                '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/'
+                'officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>'
+            )
         if self._has_settings:
             xml += (
                 '<Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/'
@@ -890,10 +960,12 @@ class DocxWriter:
                     '<Relationship Id="rIdCommentsExtended" Type="http://schemas.microsoft.com/office/'
                     '2011/relationships/commentsExtended" Target="commentsExtended.xml"/>'
                 )
-        for name in self._bands:
+        targets = [(name, f"rId{name.capitalize()}") for name in self._bands]
+        targets += [(part[len("word/") : -len(".xml")], carried["rid"]) for part, carried in self._template_parts().items()]
+        for name, rid in targets:
             kind = "header" if name.startswith("header") else "footer"
             xml += (
-                f'<Relationship Id="rId{name.capitalize()}" Type="http://schemas.openxmlformats.org/'
+                f'<Relationship Id="{rid}" Type="http://schemas.openxmlformats.org/'
                 f'officeDocument/2006/relationships/{kind}" Target="{name}.xml"/>'
             )
         xml += self._relationships(self._rels)
@@ -938,6 +1010,7 @@ class DocxWriter:
         return xml
 
     def _build_document_xml(self, doc: dict[str, Any]) -> str:
+        section = self._template.section if self._template is not None else None
         stretches = Schema.stretches(doc)
 
         # Table grids are laid out against the section's content width, so it
@@ -951,7 +1024,7 @@ class DocxWriter:
         columns: list[str] = []
         bodies: list[str] = []
         for stretch in stretches:
-            page = page_geometry(stretch["doc"].get("page"))
+            page = page_geometry(stretch["doc"].get("page"), section.page if section is not None else None)
             geometry.append(page)
             # In columns, a block is laid out against the narrowest column it may land in.
             cols, self._content_width = _columns_xml(
@@ -965,28 +1038,40 @@ class DocxWriter:
         # Header/footer references come FIRST in w:sectPr (before w:pgSz). Every
         # stretch's own parts before any w:sectPr is written: a later stretch's even
         # band turns even-and-odd on for the whole document. Mirrors PHP
-        # `buildDocumentXml()`, less the template precedence (this port writes no
-        # template parts).
+        # `buildDocumentXml()`.
         self._bands = {}
+        self._template_kinds = []
         self._band_part_at = {}
         self._blank_part = {}
         self._next_part = {"header": _LATER_PART_NUMBER, "footer": _LATER_PART_NUMBER}
         own: list[dict[str, dict[str, str]]] = []
+        kinds: list[list[str]] = []
         for k, stretch in enumerate(stretches):
             page = geometry[k]
             self._content_width = page["w"] - page["left"] - page["right"]
             self._field_section = str(k + 1)
-            own.append(self._stretch_bands(stretch, k))
+            slots, taken = self._stretch_bands(stretch, k, section)
+            own.append(slots)
+            kinds.append(taken)
+            if k == 0:
+                self._template_kinds = taken
 
-        own_types = [{t for slots in o.values() for t in slots} for o in own]
-        title_pg = ["first" in types for types in own_types]
-        self._even_and_odd = any("even" in types for types in own_types)
+        # On when the document has a first (even) band of its own, or a carried template
+        # part needs it. A section has its own w:titlePg; even-and-odd is the document's.
+        title_pg: list[bool] = []
+        self._even_and_odd = False
+        for k in range(len(stretches)):
+            own_types = {t for slots in own[k].values() for t in slots}
+            carried = {t for kind in kinds[k] for t, _ in section.references[kind]}
+            title_pg.append("first" in own_types or (k == 0 and "first" in carried and section.title_pg))
+            if "even" in own_types or ("even" in carried and section.even_and_odd):
+                self._even_and_odd = True
 
         seen: dict[str, set[str]] = {}
         body = ""
         last = len(stretches) - 1
         for k, stretch in enumerate(stretches):
-            references = self._section_references(k, own[k], title_pg[k], seen)
+            references = self._section_references(k, own[k], kinds[k], title_pg[k], seen, section)
             page = geometry[k]
             orient = ' w:orient="landscape"' if page["orientation"] == "landscape" else ""
             sect_pr = (
@@ -997,7 +1082,7 @@ class DocxWriter:
                 + f'<w:pgSz w:w="{page["w"]}" w:h="{page["h"]}"{orient}/>'
                 f'<w:pgMar w:top="{page["top"]}" w:right="{page["right"]}" '
                 f'w:bottom="{page["bottom"]}" w:left="{page["left"]}" '
-                f'w:header="{page["header"]}" w:footer="{page["footer"]}" w:gutter="0"/>'
+                f'w:header="{page["header"]}" w:footer="{page["footer"]}" w:gutter="{page["gutter"]}"/>'
                 # CT_SectPr is a sequence: pgBorders follows pgMar (and paperSrc),
                 # and titlePg comes after both.
                 + _page_borders_xml(stretch["doc"], page)
@@ -1037,11 +1122,22 @@ class DocxWriter:
             + "</w:document>"
         )
 
-    def _stretch_bands(self, stretch: dict[str, Any], k: int) -> dict[str, dict[str, str]]:
+    def _stretch_bands(
+        self, stretch: dict[str, Any], k: int, section: TemplateSection | None
+    ) -> tuple[dict[str, dict[str, str]], list[str]]:
         """One stretch's own header and footer parts, kind -> reference type -> rId, in
-        slot order, header before footer. PHP `stretchBands()`."""
+        slot order, header before footer; and the kinds it takes from the template.
+
+        A kind the document gives a band of its own is the document's, ALL of it: the
+        template's default, first and even parts of that kind are dropped. Under
+        `template_first_page_only` the template's part is only the first page's, so it
+        gives way to a first band of the document's own and to nothing else. A later
+        stretch keeps the template's kind only while nothing has named that band.
+        PHP `stretchBands()`.
+        """
         page_spec = _page_spec(stretch)
         own: dict[str, dict[str, str]] = {}
+        kinds: list[str] = []
         for kind in ("header", "footer"):
             for slot_type, n in _SLOT_NUMBERS.items():
                 key = kind if slot_type == "default" else slot_type + kind.capitalize()
@@ -1050,7 +1146,14 @@ class DocxWriter:
                 )
                 if name is not None:
                     own.setdefault(kind, {})[slot_type] = f"rId{name.capitalize()}"
-        return own
+            if section is None or not section.references.get(kind):
+                continue
+            if k == 0:
+                if ("first" not in own.get(kind, {})) if section.first_page_only else kind not in own:
+                    kinds.append(kind)
+            elif not section.first_page_only and kind in self._template_kinds and kind not in own and page_spec.get(kind) is None:
+                kinds.append(kind)
+        return own, kinds
 
     def _band_part(self, k: int, kind: str, n: int, slot_type: str, spec: Any, origin: str, has_default: bool) -> str | None:
         """The part a stretch's band slot is written to, or None when it asks for nothing.
@@ -1087,26 +1190,43 @@ class DocxWriter:
             self._blank_part[kind] = name
         return self._blank_part[kind]
 
-    def _section_references(self, k: int, own: dict[str, dict[str, str]], title_pg: bool, seen: dict[str, set[str]]) -> str:
-        """One w:sectPr's header and footer references. With a switch on, a kind with no
-        part for those pages shows its default there. In a later section Word inherits any
-        reference it leaves out from the section before, so a band that stretch does not
-        show has to be blanked out loud. PHP `sectionReferences()`.
+    def _section_references(
+        self,
+        k: int,
+        own: dict[str, dict[str, str]],
+        kinds: list[str],
+        title_pg: bool,
+        seen: dict[str, set[str]],
+        section: TemplateSection | None,
+    ) -> str:
+        """One w:sectPr's header and footer references.
+
+        With a switch on, a kind with no part for those pages shows its default there. A
+        template's own kind keeps its own references, in its own order, and is filled
+        only when the switch is not the template's (which then never meant that page to be
+        blank). In a later section Word inherits any reference it leaves out from the
+        section before, so a band that stretch does not show has to be blanked out loud.
+        PHP `sectionReferences()`.
         """
         active = {"default": True, "first": title_pg, "even": self._even_and_odd}
         references = ""
         for kind in ("header", "footer"):
-            slots = dict(own.get(kind, {}))
-            if title_pg and "first" not in slots and "default" in slots:
-                slots["first"] = slots["default"]
-            if self._even_and_odd and "even" not in slots and "default" in slots:
-                slots["even"] = slots["default"]
+            theirs = kind in kinds and not section.first_page_only
+            slots = {} if theirs else dict(own.get(kind, {}))
+            if kind in kinds:
+                for slot_type, rid in section.references[kind]:
+                    # A first page's is never inherited, a template's included.
+                    if not (theirs and k > 0 and slot_type == "first"):
+                        slots.setdefault(slot_type, rid)
+            meant = {"first": theirs and k == 0 and section.title_pg, "even": theirs and section.even_and_odd}
+            for slot_type in ("first", "even"):
+                if active[slot_type] and not meant[slot_type] and slot_type not in slots and "default" in slots:
+                    slots[slot_type] = slots["default"]
             for slot_type, on in active.items():
                 if k > 0 and on and slot_type not in slots and slot_type in seen.get(kind, set()):
                     slots[slot_type] = f"rId{self._blank_part_for(kind).capitalize()}"
-            for slot_type in _SLOT_NUMBERS:
-                if slot_type in slots:
-                    references += f'<w:{kind}Reference w:type="{slot_type}" r:id="{slots[slot_type]}"/>'
+            for slot_type in slots if theirs else (t for t in _SLOT_NUMBERS if t in slots):
+                references += f'<w:{kind}Reference w:type="{slot_type}" r:id="{slots[slot_type]}"/>'
             seen.setdefault(kind, set()).update(slots)
         return references
 
@@ -1679,7 +1799,7 @@ class DocxWriter:
             '<wp:inline distT="0" distB="0" distL="0" distR="0">'
             f'<wp:extent cx="{cx}" cy="{cy}"/>'
             '<wp:effectExtent l="0" t="0" r="0" b="0"/>'
-            f'<wp:docPr id="{n}" name="{name}"{descr}/>'
+            f'<wp:docPr id="{self._drawing_id_offset + n}" name="{name}"{descr}/>'
             "<wp:cNvGraphicFramePr>"
             '<a:graphicFrameLocks noChangeAspect="1"/>'
             "</wp:cNvGraphicFramePr>"
@@ -1734,7 +1854,7 @@ class DocxWriter:
             '<wp:inline distT="0" distB="0" distL="0" distR="0">'
             f'<wp:extent cx="{cx}" cy="{cy}"/>'
             '<wp:effectExtent l="0" t="0" r="0" b="0"/>'
-            f'<wp:docPr id="{CHART_DOCPR_BASE + n}" name="Chart {n}"{descr}/>'
+            f'<wp:docPr id="{self._drawing_id_offset + CHART_DOCPR_BASE + n}" name="Chart {n}"{descr}/>'
             "<wp:cNvGraphicFramePr/>"
             f'<a:graphic><a:graphicData uri="{NS_C}">'
             f'<c:chart xmlns:c="{NS_C}" r:id="{rid}"/>'
@@ -1764,7 +1884,7 @@ class DocxWriter:
             # CT_TxbxContent needs a block, and Word wants a paragraph last, as in a cell.
             if not content.endswith("</w:p>"):
                 content += "<w:p/>"
-        return "<w:p><w:r>" + shape_xml.drawing(block, content, SHAPE_DOCPR_BASE + n, n) + "</w:r></w:p>"
+        return "<w:p><w:r>" + shape_xml.drawing(block, content, self._drawing_id_offset + SHAPE_DOCPR_BASE + n, n) + "</w:r></w:p>"
 
     def _chart_extents(self, block: dict[str, Any]) -> tuple[int, int]:
         """A chart's extents in EMU. Mirrors PHP `chartExtents()`.
@@ -2138,35 +2258,48 @@ class DocxWriter:
 
     # ─── Static parts ────────────────────────────────────────────────────
 
-    @staticmethod
-    def _build_styles(doc: dict[str, Any] | None = None, footnotes: bool = False, comments: bool = False) -> str:
-        heading_sizes = {1: 36, 2: 32, 3: 28, 4: 26, 5: 24, 6: 22}
-        doc = doc or {}
+    def _build_styles(self, doc: dict[str, Any]) -> bytes:
+        """word/styles.xml.
+
+        With a template its OWN part is written, and only the definitions this writer
+        uses that it lacks are appended: a `w:pStyle` naming an undefined style renders
+        unstyled in Word, silently, and of two definitions the LATER wins, so appending
+        one the template has would override the house style. PHP `buildStyles()`.
+        """
+        definitions = self._style_definitions()
+        if self._template is not None and self._template.has_styles():
+            return self._template.styles_with("".join(xml for key, xml in definitions.items() if not self._template.defines(key)))
 
         raw_font = doc.get("defaultFont")
         font = xml_attr(raw_font) if isinstance(raw_font, str) and raw_font != "" else "Calibri"
         size = _half_points(doc.get("defaultSize")) or 22
+        return (
+            xml_declaration()
+            + f'<w:styles xmlns:w="{NS_W}">'
+            + "<w:docDefaults>"
+            + "<w:rPrDefault><w:rPr>"
+            + f'<w:rFonts w:ascii="{font}" w:hAnsi="{font}" w:eastAsia="{font}" w:cs="{font}"/>'
+            + f'<w:sz w:val="{size}"/><w:szCs w:val="{size}"/>'
+            + "</w:rPr></w:rPrDefault>"
+            + "<w:pPrDefault><w:pPr>"
+            + '<w:spacing w:after="160" w:line="259" w:lineRule="auto"/>'
+            + "</w:pPr></w:pPrDefault>"
+            + "</w:docDefaults>"
+            + "".join(definitions.values())
+            + "</w:styles>"
+        ).encode("utf-8")
 
-        xml = xml_declaration()
-        xml += f'<w:styles xmlns:w="{NS_W}">'
-        xml += (
-            "<w:docDefaults>"
-            "<w:rPrDefault><w:rPr>"
-            f'<w:rFonts w:ascii="{font}" w:hAnsi="{font}" w:eastAsia="{font}" w:cs="{font}"/>'
-            f'<w:sz w:val="{size}"/><w:szCs w:val="{size}"/>'
-            "</w:rPr></w:rPrDefault>"
-            "<w:pPrDefault><w:pPr>"
-            '<w:spacing w:after="160" w:line="259" w:lineRule="auto"/>'
-            "</w:pPr></w:pPrDefault>"
-            "</w:docDefaults>"
-        )
+    def _style_definitions(self) -> dict[str, str]:
+        """Every style this document can use, by `w:styleId`, in emission order."""
+        heading_sizes = {1: 36, 2: 32, 3: 28, 4: 26, 5: 24, 6: 22}
+        styles: dict[str, str] = {}
 
-        xml += (
+        styles["Normal"] = (
             '<w:style w:type="paragraph" w:default="1" w:styleId="Normal">'
             '<w:name w:val="Normal"/><w:qFormat/></w:style>'
         )
 
-        xml += (
+        styles["Title"] = (
             '<w:style w:type="paragraph" w:styleId="Title">'
             '<w:name w:val="Title"/><w:basedOn w:val="Normal"/>'
             '<w:next w:val="Normal"/><w:qFormat/>'
@@ -2176,7 +2309,7 @@ class DocxWriter:
         )
 
         for level, sz in heading_sizes.items():
-            xml += (
+            styles[f"Heading{level}"] = (
                 f'<w:style w:type="paragraph" w:styleId="Heading{level}">'
                 f'<w:name w:val="heading {level}"/><w:basedOn w:val="Normal"/>'
                 '<w:next w:val="Normal"/><w:qFormat/>'
@@ -2186,7 +2319,7 @@ class DocxWriter:
                 "</w:style>"
             )
 
-        xml += (
+        styles["Quote"] = (
             '<w:style w:type="paragraph" w:styleId="Quote">'
             '<w:name w:val="Quote"/><w:basedOn w:val="Normal"/>'
             '<w:next w:val="Normal"/><w:qFormat/>'
@@ -2195,7 +2328,7 @@ class DocxWriter:
             "</w:style>"
         )
 
-        xml += (
+        styles["CodeBlock"] = (
             '<w:style w:type="paragraph" w:styleId="CodeBlock">'
             '<w:name w:val="Code Block"/><w:basedOn w:val="Normal"/><w:qFormat/>'
             '<w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/>'
@@ -2205,14 +2338,14 @@ class DocxWriter:
             "</w:style>"
         )
 
-        xml += (
+        styles["ListParagraph"] = (
             '<w:style w:type="paragraph" w:styleId="ListParagraph">'
             '<w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:qFormat/>'
             "<w:pPr><w:contextualSpacing/></w:pPr>"
             "</w:style>"
         )
 
-        xml += (
+        styles["InlineCode"] = (
             '<w:style w:type="character" w:styleId="InlineCode">'
             '<w:name w:val="Inline Code"/><w:qFormat/>'
             '<w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>'
@@ -2220,7 +2353,7 @@ class DocxWriter:
             "</w:style>"
         )
 
-        xml += (
+        styles["Hyperlink"] = (
             '<w:style w:type="character" w:styleId="Hyperlink">'
             '<w:name w:val="Hyperlink"/><w:qFormat/>'
             '<w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr>'
@@ -2230,36 +2363,36 @@ class DocxWriter:
         # Only with a footnote, so every other document's styles stay
         # byte-identical. Word's own names ("footnote text", "footnote
         # reference").
-        if footnotes:
-            xml += (
+        if self._footnotes:
+            styles["FootnoteText"] = (
                 '<w:style w:type="paragraph" w:styleId="FootnoteText">'
                 '<w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:uiPriority w:val="99"/><w:unhideWhenUsed/>'
                 '<w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>'
                 '<w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr>'
                 "</w:style>"
             )
-            xml += (
+            styles["FootnoteReference"] = (
                 '<w:style w:type="character" w:styleId="FootnoteReference">'
                 '<w:name w:val="footnote reference"/><w:uiPriority w:val="99"/><w:unhideWhenUsed/>'
                 '<w:rPr><w:vertAlign w:val="superscript"/></w:rPr>'
                 "</w:style>"
             )
         # Likewise only with a comment.
-        if comments:
-            xml += (
+        if self._comments.has():
+            styles["CommentText"] = (
                 '<w:style w:type="paragraph" w:styleId="CommentText">'
                 '<w:name w:val="annotation text"/><w:basedOn w:val="Normal"/><w:uiPriority w:val="99"/><w:unhideWhenUsed/>'
                 '<w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>'
                 '<w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr>'
                 "</w:style>"
+            )
+            styles["CommentReference"] = (
                 '<w:style w:type="character" w:styleId="CommentReference">'
                 '<w:name w:val="annotation reference"/><w:uiPriority w:val="99"/><w:unhideWhenUsed/>'
                 '<w:rPr><w:sz w:val="16"/><w:szCs w:val="16"/></w:rPr>'
                 "</w:style>"
             )
-
-        xml += "</w:styles>"
-        return xml
+        return styles
 
     def _build_numbering(self) -> str:
         # RULING PENDING: documents.md §1.2 rules for Node's

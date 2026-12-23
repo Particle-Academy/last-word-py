@@ -25,9 +25,23 @@ import last_word
 
 SUITE = "last-word/docx-constructs"
 
+#: The write options a row names, as this port names them.
+WRITE_OPTIONS = {"templateParts": "template_parts", "templateFirstPageOnly": "template_first_page_only"}
+
+
+def _write(source: dict[str, Any]) -> bytes:
+    """A row's input, written: a doc, or since 0.41.0 `{doc, template?, options?}` -- the
+    template a doc of its own, written first. An option without a name here raises."""
+    if not isinstance(source.get("doc"), dict):
+        return last_word.to_bytes(source)
+    options = {WRITE_OPTIONS[key]: value for key, value in source.get("options", {}).items()}
+    if "template" in source:
+        options["template"] = last_word.to_bytes(source["template"])
+    return last_word.to_bytes(source["doc"], **options)
+
 
 def _document_xml(doc: dict[str, Any]) -> ET.Element:
-    with zipfile.ZipFile(io.BytesIO(last_word.to_bytes(doc))) as archive:
+    with zipfile.ZipFile(io.BytesIO(_write(doc))) as archive:
         return ET.fromstring(archive.read("word/document.xml"))
 
 
@@ -100,7 +114,7 @@ _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
 def _written_parts(doc: dict[str, Any]) -> dict[str, bytes]:
     """Every part of a written document, by name."""
-    with zipfile.ZipFile(io.BytesIO(last_word.to_bytes(doc))) as archive:
+    with zipfile.ZipFile(io.BytesIO(_write(doc))) as archive:
         return {name: archive.read(name) for name in archive.namelist()}
 
 
@@ -281,17 +295,13 @@ EXTRACTORS = {
     "bandParts": _band_parts,
     "bandFields": _band_fields,
     "coreProps": _core_props,
-    "readBack": lambda doc: last_word.read(last_word.to_bytes(doc)),
+    "readBack": lambda doc: last_word.read(_write(doc)),
     # The comparator is the suite's own, so "equal" means the same thing here
     # as it does for every other row.
     "roundTripFixpoint": lambda doc: {
-        "fixpoint": conformance.equals(last_word.read(last_word.to_bytes(doc)), doc)
+        "fixpoint": conformance.equals(last_word.read(_write(doc)), doc["doc"])
     },
 }
-
-
-class _NotApplicable(Exception):
-    """A row whose INPUT asks for something this port has no API for."""
 
 
 def _sections(doc: dict[str, Any]) -> list[dict[str, Any]]:
@@ -331,34 +341,13 @@ def _extract(case: dict[str, Any]) -> Any:
         return last_word.read(conformance.fixture_bytes(SUITE, case["input"]["file"]))
     if fn not in EXTRACTORS:
         raise RuntimeError(f'no extractor for fn "{fn}"')
-    # Since 0.41.0 a row's input is {doc, template?, options?}. This port's
-    # to_bytes() takes no write options and cannot write from a template, so a
-    # row carrying either is refused here, loudly, rather than written without
-    # them -- which would compare a document the row never described.
-    extra = sorted(k for k in ("template", "options") if k in case["input"])
-    if extra:
-        raise _NotApplicable(f"row input carries {extra}; this port has no write options")
-    return EXTRACTORS[fn](case["input"]["doc"])
+    return EXTRACTORS[fn](case["input"])
 
 
 # Rows this port is KNOWN not to pass, each with why. Reported as SKIPS with the
 # reason in the summary -- never folded into a pass -- and a ratchet both ways:
 # a row listed here that starts passing fails, and so does any other failure.
-TEMPLATE_GAP = (
-    "templateFirstPageOnly is not applicable: this port cannot write from a template "
-    "(to_bytes() takes no template or templateParts option), so there is nothing for "
-    "the option to apply to. PHP's `template` write option and `templateParts` (0.13.0, "
-    "last-word#5) are unported."
-)
-KNOWN_GAPS: dict[str, str] = {
-    "0054-template-letterhead-every-page": TEMPLATE_GAP,
-    "0055-template-first-page-only-false": TEMPLATE_GAP,
-    "0056-template-first-page-only": TEMPLATE_GAP,
-    "0057-template-first-page-only-later-pages": TEMPLATE_GAP,
-    "0058-template-first-page-only-uses-its-first-part": TEMPLATE_GAP,
-    "0059-template-first-page-only-document-first-wins": TEMPLATE_GAP,
-    "0060-read-back-template-first-page-only": TEMPLATE_GAP,
-}
+KNOWN_GAPS: dict[str, str] = {}
 
 
 def _apply_known_gaps(summary: dict[str, Any]) -> dict[str, Any]:

@@ -30,10 +30,12 @@ declare(strict_types=1);
  *   {"fn": "repair", "doc": {...}}              -> {"result": validateAndRepair(doc)}
  *   {"fn": "describe", "doc": {...}}            -> {"text": "..."}
  *   {"fn": "toMarkdown", "doc": {...}}          -> {"text": "..."}
- *   {"fn": "write", "doc": {...}, "options": {...}}
+ *   {"fn": "write", "doc": {...}, "options": {...}, "write": {...}}
  *                                               -> {"base64": the .docx, "read": what
  *                                                  read(it, options) gives}, or
- *                                                  {"schemaErrors": [...]} when refused
+ *                                                  {"schemaErrors": [...]} when refused.
+ *                                                  "write" is toBytes()'s own options,
+ *                                                  its `template` in base64
  *   {"fn": "read", "base64": "...", "options": {...}} -> the document
  *
  * One process for the whole batch, because each PHP start costs more than the
@@ -112,8 +114,12 @@ foreach ($calls as $call) {
             'describe' => ['text' => \LastWord\Agent::describe($call['doc'])],
             'toMarkdown' => ['text' => \LastWord\Agent::toMarkdown($call['doc'])],
             'write' => (static function () use ($call): array {
+                $write = $call['write'] ?? [];
+                if (isset($write['template'])) {
+                    $write['template'] = (string) base64_decode($write['template'], true);
+                }
                 try {
-                    $bytes = \LastWord\Agent::toBytes($call['doc']);
+                    $bytes = \LastWord\Agent::toBytes($call['doc'], $write);
                 } catch (\LastWord\Exceptions\SchemaException $e) {
                     return ['schemaErrors' => $e->errors];
                 }

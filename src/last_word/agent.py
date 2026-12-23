@@ -41,6 +41,7 @@ from .schema import shapes as shape_rules
 from .schema.repairer import Repairer
 from .schema.schema import Schema
 from .schema.validator import Validator
+from .writer.docx_template import DocxTemplate
 from .writer.docx_writer import DocxWriter
 from .writer.named_images import NamedImages
 
@@ -79,6 +80,9 @@ _WHITESPACE_RUN = re.compile(r"\s+", re.ASCII)
 #: Images by name, each PNG or JPEG bytes, a data URL, or `{data, widthPx?, heightPx?, alt?}`.
 Images = dict[str, Any] | None
 ImageLimits = dict[str, int] | None
+
+#: A house template: a `.dotx` / `.docx` as bytes or a path.
+Template = bytes | bytearray | str | os.PathLike[str] | None
 
 _INVALID = (
     "Document failed schema validation. "
@@ -153,13 +157,28 @@ def _writable(doc: dict[str, Any], images: Images, image_limits: ImageLimits) ->
     return doc
 
 
-def to_bytes(doc: dict[str, Any], *, images: Images = None, image_limits: ImageLimits = None) -> bytes:
+def to_bytes(
+    doc: dict[str, Any],
+    *,
+    template: Template = None,
+    template_parts: list[str] | None = None,
+    template_first_page_only: bool = False,
+    images: Images = None,
+    image_limits: ImageLimits = None,
+) -> bytes:
     """Return the DOCX bytes for a document.
 
     Raises `SchemaException` on validation errors -- call
     `validate_and_repair()` first for a recoverable form.
 
     Deterministic: the same document always yields the same bytes.
+
+    `template` is a `.dotx` / `.docx`, as bytes or a path, the document is written onto, so
+    it comes out in a house look. `template_parts` names what is taken from it: `styles`
+    (with the theme; the default), `headers`, `footers` and `page`, the last three its
+    letterhead. The document's own bands and page settings win. With
+    `template_first_page_only` the letterhead is on the first page alone. A template that
+    cannot be used raises `TemplateException`; None or empty is no template.
 
     `images` registers images by name -- PNG or JPEG bytes, a data URL, or `{"data": ...,
     "widthPx"?, "heightPx"?, "alt"?}` -- and the document places one with `{"type":
@@ -168,11 +187,19 @@ def to_bytes(doc: dict[str, Any], *, images: Images = None, image_limits: ImageL
     "maxWidthPx": 4096, "maxHeightPx": 4096, "maxImages": 32}`. A bad registration raises
     `ImageRefused`.
     """
-    return DocxWriter().to_bytes(_writable(doc, images, image_limits))
+    doc = _writable(doc, images, image_limits)
+    return DocxWriter(DocxTemplate.open(template, template_parts, template_first_page_only)).to_bytes(doc)
 
 
 def write(
-    doc: dict[str, Any], path: str | os.PathLike[str], *, images: Images = None, image_limits: ImageLimits = None
+    doc: dict[str, Any],
+    path: str | os.PathLike[str],
+    *,
+    template: Template = None,
+    template_parts: list[str] | None = None,
+    template_first_page_only: bool = False,
+    images: Images = None,
+    image_limits: ImageLimits = None,
 ) -> dict[str, Any]:
     """Write a document to disk as a DOCX file.
 
@@ -180,10 +207,10 @@ def write(
     browsers have no synchronous filesystem, and that constraint does not exist
     here. Returns `{"path": …, "bytes": …, "blocks": …}`.
 
-    Raises `SchemaException` on validation errors. `images` and `image_limits`: see
-    `to_bytes()`.
+    Raises `SchemaException` on validation errors. The options are `to_bytes()`'s.
     """
-    return DocxWriter().write(_writable(doc, images, image_limits), path)
+    doc = _writable(doc, images, image_limits)
+    return DocxWriter(DocxTemplate.open(template, template_parts, template_first_page_only)).write(doc, path)
 
 
 def read(

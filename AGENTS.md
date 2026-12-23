@@ -483,6 +483,19 @@ data = last_word.to_bytes(doc, images=images)
   `last_word.ImageRefused`; branch on its `reason` (`image_too_large`,
   `image_type_unsupported`, `image_name_invalid`, ...).
 
+## House templates and letterheads
+
+`to_bytes(doc, template=...)` and `write(...)` render onto a `.dotx` / `.docx` (bytes or a
+path). By default only its styles and theme are taken;
+`template_parts=["styles", "headers", "footers", "page"]` takes the whole letterhead, and
+`template_first_page_only=True` puts it on the first page alone.
+
+- **The document wins:** its own `page.header` drops every header of the template's. After
+  `read()`, delete `page.header` and `page.footer` to let the original letterhead through.
+- **It never falls back.** An unusable or unsafe template, or a wrong part name, raises
+  `TemplateException`. To check an upload, write a small document onto it with the parts you
+  will use: a part you do not name is not read.
+
 ## Agent guide
 
 Building a document with an LLM? `last_word.guide()` returns the guide to give

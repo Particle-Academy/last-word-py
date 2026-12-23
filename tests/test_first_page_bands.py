@@ -1,8 +1,7 @@
 """First and even bands of a document's own (last-word 0.16.0, MOIC 2026-11-01).
 
-Case for case with PHP's `FirstPageBandsTest`, less the ``templateFirstPageOnly``
-cases: this port does not write from a template at all, so the option has nothing
-to apply to. ``{blocks}`` bands are in ``test_blocks_bands.py``.
+Case for case with PHP's `FirstPageBandsTest`; its ``templateFirstPageOnly`` cases are in
+``test_template_writing.py`` and ``{blocks}`` bands in ``test_blocks_bands.py``.
 
 ``page.firstHeader`` / ``firstFooter`` / ``evenHeader`` / ``evenFooter`` sit
 beside ``header`` / ``footer``. ``header`` stays "every page": with a

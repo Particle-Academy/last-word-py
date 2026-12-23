@@ -68,6 +68,16 @@ class ImageRefused(ValueError):
         self.image = image
 
 
+class TemplateException(RuntimeError):
+    """A `template` passed to `to_bytes()` or `write()` cannot be used: not a package, no
+    styles, an unknown `template_parts` name, or a letterhead that cannot be carried safely.
+
+    It refuses rather than falling back to the built-in look, so a host can check a
+    customer's template at upload by writing onto it. Mirrors PHP
+    `LastWord\\Exceptions\\TemplateException`.
+    """
+
+
 class TrackedChangesRefused(RuntimeError):
     """A .docx read with `refuse_tracked_changes` holds revision markup.
 

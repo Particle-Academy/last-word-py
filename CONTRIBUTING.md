@@ -18,7 +18,7 @@ and must not be copied here.
 ```
 src/last_word/__init__.py        public façade re-exports
 src/last_word/agent.py           the Agent surface, as module-level functions
-src/last_word/exceptions.py      SchemaException, UnsupportedFormatException, ArchiveRefused, ImageRefused, OfficeTemplateRefused
+src/last_word/exceptions.py      SchemaException, UnsupportedFormatException, ArchiveRefused, ImageRefused, TemplateException, OfficeTemplateRefused, TrackedChangesRefused
 src/last_word/cli.py             `last-word template:convert` (PHP: src/Cli.php + bin/last-word); __main__.py runs it
 src/last_word/archive/source_archive.py   bounded zip validation before any read (PHP Archive/SourceArchive, Node zip/source-archive.ts)
 src/last_word/archive/office_template.py  .dotx/.ott classification + template:convert (PHP Archive/OfficeTemplate)
@@ -28,6 +28,9 @@ src/last_word/schema/validator.py
 src/last_word/schema/repairer.py
 src/last_word/schema/types.py    TypedDicts — editor hints only
 src/last_word/writer/docx_writer.py
+src/last_word/writer/docx_template.py     a house template opened for its look (PHP Writer/DocxTemplate)
+src/last_word/writer/template_section.py  its letterhead, checked and renamed; the limits on band pictures
+src/last_word/writer/named_images.py      images the host registers by name (PHP Writer/NamedImages)
 src/last_word/reader/docx_reader.py
 src/last_word/reader/format.py       content sniffing: docx / doc / odt / rtf / named refusals
 src/last_word/reader/doc_reader.py   Word 97-2003 .doc
@@ -190,6 +193,7 @@ peers' (`.ai/knowledge/last-word-spec.md`, and `documents.md` §5.4 for 9–11):
 | `test_bookmarks_fields.py` | bookmarks, internal links, body fields and the toc: every public function and other producers' markup against PHP |
 | `test_comments.py` | review comments, replies and resolved state: every public function and other producers' parts against PHP |
 | `test_tracked_changes.py` | `revision` on runs and paragraphs; the accept, preserve and refuse reads of other producers' files, against PHP |
+| `test_template_writing.py` | `template`, `template_parts`, `template_first_page_only`: every document on every template, each hostile letterhead and its message, against PHP |
 | `test_named_images.py` | Images registered by name, against the fixture the PHP and Node packages share (its sha256 is pinned) |
 | `test_shapes.py` | `shape` blocks, text boxes and `anchor`; DrawingML, VML and `mc:AlternateContent` from other producers, against PHP |
 | `test_columns.py` | text columns, column breaks and continuous breaks: every public function and other producers' `w:cols` against PHP |

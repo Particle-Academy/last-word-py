@@ -1,8 +1,8 @@
 """Mixed page orientation, stage 2 (`.ai/plans/mixed-page-orientation.md`).
 
 A pageBreak with `page` starts a new Word section. Case for case with PHP's
-`MixedPagesTest`, less its template, `{blocks}` band and border cases, which this port
-does not write; every part held byte-identical to the PHP writer.
+`MixedPagesTest`; its template cases are in `test_template_writing.py`. Every part held
+byte-identical to the PHP writer.
 """
 
 from __future__ import annotations

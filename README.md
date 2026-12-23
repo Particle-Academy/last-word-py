@@ -206,8 +206,8 @@ Pictures must be PNG or JPEG bytes that match their data URL, at most 16 MiB eac
 hold, and reports what even blocks could not:
 `"unrepresented": [{"where": "/page/header", "kind": "image", "count": 1}]`.
 
-**Not in this port yet** (PHP has it): writing from a template, so PHP's `template`,
-`templateParts` and `templateFirstPageOnly` options do not exist here.
+**Not in this port** (PHP has it): the `portable` block and the portable exchange, and the
+page layout (`layout()`) with the PDF route built on it.
 
 ## One page setup, for now
 
@@ -262,6 +262,45 @@ encrypted file, `xls`, `ppt`, `msg` or `cfb` for another compound file, `xlsx`,
 same limits as the PHP and Node engines: 64 MiB per part, 256 MiB expanded,
 16,384 members, 1000:1 expansion. Corrupt, duplicate, unsafe or unsupported
 members raise `ArchiveRefused` (a `RuntimeError`) with a constant `reason`.
+
+## Writing onto a house template
+
+```python
+last_word.to_bytes(doc, template="house.dotx")  # bytes or a path, .dotx or .docx
+```
+
+The document comes out in the template's look: its `word/styles.xml` and theme are carried
+verbatim and bind by Word's own style ids (`Normal`, `Title`, `Heading1`..., `Quote`,
+`ListParagraph`, `Hyperlink`). Styles this package needs and the template lacks are added.
+Its body, numbering and settings are never taken.
+
+A customer's letterhead is the template's **section**. Name the parts to take:
+
+```python
+last_word.to_bytes(doc, template=letterhead, template_parts=["styles", "headers", "footers", "page"])
+```
+
+| part | takes |
+|---|---|
+| `styles` | the styles and theme. **The default** |
+| `headers`, `footers` | every such part the section references, byte for byte, with its images |
+| `page` | page size and orientation, margins, header and footer distances, gutter |
+
+**Your document's own settings win, field by field**: a `page.header` replaces all of the
+template's headers, and `page.size`, `page.orientation` and each of `page.margins` that one
+value. With `template_first_page_only=True` the letterhead is on the first page alone, and
+later pages get your own `page.header` / `page.footer`, or nothing.
+
+To write a read document back onto its own original, drop `page.header` and `page.footer`
+first: `read()` fills them, and left in they are your own and win.
+
+**A template is a customer upload, so it is read as hostile.** Anything unusable raises
+`last_word.TemplateException` rather than falling back to the built-in look: a DOCTYPE, a
+header or footer part over 2 MiB, images over 16 MiB each or 32 MiB in all, an external link
+that is not http, https or mailto (so an externally linked image is never fetched or
+copied), an embedded object, an image that is not PNG, JPEG, GIF, BMP, TIFF, EMF or WMF, a
+field that pulls content in (`INCLUDEPICTURE`, `LINK`, `DDE`...), or an unknown part name.
+`None` or an empty template is no template.
 
 ## Word and LibreOffice templates (.dotx, .ott)
 

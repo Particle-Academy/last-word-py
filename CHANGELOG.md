@@ -43,6 +43,16 @@ minor.
   document writes exactly the bytes it would with the image as a data URL. Bad
   registrations raise the new `ImageRefused`, with a stable `reason`. Ports PHP 0.21.0.
 
+- **Writing onto a house template.** `to_bytes()` and `write()` take `template` (a `.dotx` /
+  `.docx`, bytes or a path), `template_parts` (`styles`, the default, `headers`, `footers`,
+  `page`) and `template_first_page_only`: the document comes out in the template's styles and
+  theme and, when asked, on its letterhead, header and footer parts copied byte for byte.
+  The document's own bands and page settings win. A template that cannot be used or carried
+  safely raises the new `TemplateException` and never falls back to the built-in look.
+  Without a template the output is byte for byte what it was. Ports PHP's `template`,
+  `templateParts` and `templateFirstPageOnly`; the seven conformance rows this port skipped
+  now run.
+
 ### Changed
 
 - **`validate()` lists `title` and `meta` errors before `defaultFont`, `defaultSize` and `page` ones**, the order PHP has always used. Only the order of the list changes. **Consumer action:** none, unless you compared the list positionally.

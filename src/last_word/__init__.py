@@ -54,6 +54,7 @@ from .exceptions import (
     ImageRefused,
     OfficeTemplateRefused,
     SchemaException,
+    TemplateException,
     TrackedChangesRefused,
     UnsupportedFormatException,
 )
@@ -109,6 +110,7 @@ __all__ = [
     "RtfReader",
     "Schema",
     "SchemaException",
+    "TemplateException",
     "ToMarkdown",
     "UnsupportedFormatException",
     "Validator",
