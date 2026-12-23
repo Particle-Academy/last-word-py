@@ -62,7 +62,8 @@ unions — exactly what an agent emits:
 | quote | `{"type": "quote", "blocks": […]}` |
 | image | `{"type": "image", "src": "data:image/png;base64,…", "widthPx"?, "heightPx"?, "alt"?}` |
 | chart | `{"type": "chart", "option": <ECharts option>, "widthPx"?, "heightPx"?, "width"? (% of column), "numberFormat"?, "alt"?}` — a native, editable Word chart (bar / column / line / pie) with an embedded workbook; `option` is the same field dark-slide's chart takes |
-| pageBreak | `{"type": "pageBreak"}` |
+| pageBreak | `{"type": "pageBreak", "page"?}` |
+| columnBreak | `{"type": "columnBreak"}` (top level, in a stretch with columns) |
 | hr | `{"type": "hr"}` |
 
 A `Run` is an inline span: `{"text", "bold"?, "italic"?, "underline"?,
@@ -209,11 +210,17 @@ straight on a break and a top-level `sections` are refused; repair moves page ke
 
 Reading works the other way round: top-level `page` is the FIRST section, and each later
 one a break holding only what differs from the page before it. `oddPage` / `evenPage` read
-as a break and a report, `continuous` with the same size and orientation as no break and a
-report, `continuous` with another size or orientation as a break. `w:cols` above 1, a
-page-number restart and a paper other than letter, legal or A4 are dropped and reported:
+as a break and a report, `continuous` with the same size and orientation as a break with
+`start: "continuous"` and its columns, anything else it changes reported, and `continuous`
+with another size or orientation as a break. `w:cols` reads as `columns`. A page-number restart and a paper other than letter, legal or A4 are dropped and reported:
 `"unrepresented": [{"where": "/blocks/2", "kind": "layout-not-preserved", "count": 1}]`, at
 `/page` for the first section.
+
+**Columns.** `page.columns`, on the document's page or a break's, is newspaper columns:
+`{"count": 3, "space": 12, "separator": true}`, or `{"count": 2, "widths": [312, 138], "space": 18}`.
+`{"type": "pageBreak", "page": {"start": "continuous", "columns": {"count": 3}}}` changes
+them on the same page, and `{"type": "columnBreak"}` moves on to the next column. Limits,
+codes and what reading degrades are in [AGENTS.md](AGENTS.md#columns).
 
 ## Reading .doc, .odt and .rtf
 

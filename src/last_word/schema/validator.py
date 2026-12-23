@@ -23,7 +23,17 @@ from typing import Any
 
 from ..helpers.chart import SUPPORTED_TYPES as SUPPORTED_CHART_TYPES
 from ..helpers.chart import point_value
-from ..helpers.php import debug_type, is_list, is_numeric, php_base64_decode, php_float, php_int
+from ..helpers.php import (
+    debug_type,
+    is_list,
+    is_numeric,
+    is_php_int,
+    php_base64_decode,
+    php_float,
+    php_int,
+    php_round,
+    php_str,
+)
 from ..writer import template_section
 from .schema import Schema
 
@@ -33,8 +43,9 @@ _HEX_BAND_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 _BAND_IMAGE = re.compile(r"^data:image/(png|jpe?g);base64,(.*)$", re.DOTALL)
 
 
-def _error(path: str, message: str) -> dict[str, str]:
-    return {"path": path, "message": message}
+def _error(path: str, message: str, code: str | None = None) -> dict[str, str]:
+    """One error. `code` is stable and only on the newer refusals, as in PHP."""
+    return {"path": path, "message": message} if code is None else {"path": path, "message": message, "code": code}
 
 
 BORDER_STYLES = ("single", "double", "dashed", "dotted", "none")
@@ -332,6 +343,80 @@ def _check_frame_number(value: Any, path: str, label: str, positive: bool, error
         errors.append(_error(path, f"{label} is out of range"))
 
 
+def _validate_columns(columns: Any, view: dict[str, Any] | None, path: str, errors: list[dict[str, str]]) -> None:
+    """A page's `columns` (Word's `w:cols`): a closed object, a whole `count`, a gap of 0
+    or more, `widths` (one per column) and `spaces` (with widths, instead of space, one
+    per gap), all of it inside the text width of the page it is on. `view` is the
+    document as that page sees it; None checks the shape alone. PHP `validateColumns()`."""
+
+    def bad(where: str, message: str, code: str) -> None:
+        errors.append(_error(where, message, code))
+
+    if not isinstance(columns, dict) or not columns:
+        bad(path, "columns must be an object ({count, space?, separator?, widths?, spaces?})", "columns_invalid")
+        return
+    unknown = sum(1 for key in columns if key not in Schema.COLUMNS_KEYS)
+    if unknown:
+        # The keys are the document's own strings: counted, never echoed.
+        bad(
+            path,
+            f"columns takes only count, space, separator, widths and spaces ({unknown} other key{'' if unknown == 1 else 's'})",
+            "columns_invalid",
+        )
+        return
+    count = columns.get("count")
+    if not is_php_int(count) or count < 1:
+        bad(f"{path}.count", f"columns count must be a whole number from 1 to {Schema.MAX_COLUMNS}", "columns_invalid")
+        return
+    if count > Schema.MAX_COLUMNS:
+        bad(f"{path}.count", f"columns count is at most {Schema.MAX_COLUMNS}, as in Word", "columns_count_exceeded")
+        return
+    if count == 1:
+        if len(columns) > 1:
+            bad(path, 'one column takes no other key: {"count": 1}', "columns_invalid")
+        return
+    before = len(errors)
+    if "separator" in columns and not isinstance(columns["separator"], bool):
+        bad(f"{path}.separator", "columns separator must be true or false", "columns_invalid")
+    if "space" in columns and (not Schema.is_finite_number(columns["space"]) or columns["space"] < 0):
+        bad(f"{path}.space", "columns space is the points between columns: a number, 0 or more", "columns_space_invalid")
+    widths = columns.get("widths")
+    if "spaces" in columns:
+        spaces = columns["spaces"]
+        if widths is None:
+            bad(f"{path}.spaces", "columns spaces go with widths; for equal columns use space", "columns_invalid")
+        elif "space" in columns:
+            bad(f"{path}.spaces", "columns takes space or spaces, not both", "columns_invalid")
+        elif not isinstance(spaces, list) or len(spaces) != count - 1:
+            bad(f"{path}.spaces", f"columns spaces must list {count - 1} gaps, one after each column but the last", "columns_space_invalid")
+        else:
+            for k, gap in enumerate(spaces):
+                if not Schema.is_finite_number(gap) or gap < 0:
+                    bad(f"{path}.spaces[{k}]", "a column gap is a number of points, 0 or more", "columns_space_invalid")
+                    break
+    if widths is not None:
+        if not isinstance(widths, list) or len(widths) != count:
+            bad(f"{path}.widths", f"columns widths must list {count} widths, one per column", "columns_width_invalid")
+        else:
+            for k, width in enumerate(widths):
+                if not Schema.is_finite_number(width) or width < Schema.MIN_COLUMN_WIDTH:
+                    bad(
+                        f"{path}.widths[{k}]",
+                        f"a column width is a number of points, at least {php_str(Schema.MIN_COLUMN_WIDTH)}",
+                        "columns_width_invalid",
+                    )
+                    break
+    if view is not None and len(errors) == before and not Schema.columns_fit(columns, Schema.text_twips(view)):
+        bad(path, _too_wide(count, Schema.text_width(view)), "columns_too_wide")
+
+
+def _too_wide(count: int, text_width: float) -> str:
+    return (
+        f"{count} columns and their gaps do not fit a text width of {php_str(php_round(text_width * 100) / 100)}pt "
+        f"with every column at least {php_str(Schema.MIN_COLUMN_WIDTH)}pt"
+    )
+
+
 class Validator:
     """Mirrors `LastWord\\Schema\\Validator`."""
 
@@ -343,6 +428,8 @@ class Validator:
         self._band_media = 0
         # A break's path => the document as its stretch sees it.
         self._stretch_at: dict[str, dict[str, Any]] = {}
+        # A top-level block's index => how many columns its stretch has.
+        self._columns_at: dict[int, int] = {}
 
     def validate(self, doc: Any) -> list[dict[str, str]]:
         errors: list[dict[str, str]] = []
@@ -389,9 +476,14 @@ class Validator:
 
         # Each break is judged against the document as its stretch sees it: margins
         # it inherits, on the paper it turns to.
+        self._columns_at = {}
         for stretch in Schema.stretches(doc):
             if stretch["break"] is not None:
                 self._stretch_at[f"blocks[{stretch['break']}]"] = stretch["doc"]
+            stretch_page = stretch["doc"].get("page")
+            count = Schema.column_count(stretch_page.get("columns") if isinstance(stretch_page, dict) else None)
+            self._columns_at.update(dict.fromkeys(stretch["blocks"], count))
+            _validate_inherited_columns(stretch, doc, errors)
         self._validate_blocks(doc["blocks"], "blocks", errors)
 
         return errors
@@ -437,6 +529,16 @@ class Validator:
             if color is not None and not (isinstance(color, str) and _HEX_BAND_RE.match(color)):
                 errors.append(_error(f"{at}.{kind}.color", f"page {kind} color must be #RRGGBB"))
         _validate_page_decoration(page, view, at, errors)
+        if at == "page" and "start" in page:
+            errors.append(
+                _error(
+                    "page.start",
+                    "start says how a break's stretch begins: put it on a pageBreak's page, not the document's",
+                    "section_start_invalid",
+                )
+            )
+        if "columns" in page:
+            _validate_columns(page["columns"], view, f"{at}.columns", errors)
 
     def _validate_blocks_band(self, band: dict, kind: str, at: str, errors: list[dict[str, str]]) -> None:
         """A `{blocks}` header or footer: never mixed with the slot form, the body's
@@ -541,7 +643,30 @@ class Validator:
             _validate_chart(block, path, errors)
         elif block_type == "pageBreak":
             self._validate_page_break(block, path, errors)
+        elif block_type == "columnBreak":
+            self._validate_column_break(path, errors)
         # hr carries nothing to check.
+
+    def _validate_column_break(self, path: str, errors: list[dict[str, str]]) -> None:
+        """A column break: top level of the body only (Word breaks a column of the
+        section, not of a quote or a cell), in a stretch that has columns."""
+        match = re.fullmatch(r"blocks\[([0-9]+)\]", path)
+        if self._context != "body" or match is None:
+            errors.append(
+                _error(
+                    f"{path}.type",
+                    "a columnBreak goes at the top level of the body, not in a quote or a table cell",
+                    "column_break_nested",
+                )
+            )
+        elif self._columns_at.get(int(match.group(1)), 1) < 2:
+            errors.append(
+                _error(
+                    f"{path}.type",
+                    'a columnBreak needs columns: this stretch has one; set page.columns ({"count": 2}) or remove the break',
+                    "column_break_outside_columns",
+                )
+            )
 
     def _validate_page_break(self, block: dict, path: str, errors: list[dict[str, str]]) -> None:
         """A page break, and what it may carry. A page key sitting on the break itself is
@@ -582,6 +707,28 @@ class Validator:
                     "a document has one page colour: set background on the top-level page, not on a break",
                 )
             )
+            page = {key: value for key, value in page.items() if key != "background"}
+        if "start" in page:
+            start = page["start"]
+            if start not in Schema.SECTION_STARTS:
+                errors.append(
+                    _error(
+                        f"{path}.page.start",
+                        'start is "nextPage" (a new page, the default) or "continuous" (the same page, to change columns there)',
+                        "section_start_invalid",
+                    )
+                )
+            elif start == "continuous":
+                other = [k for k in page if k in Schema.PAGE_BREAK_NEAR_MISS_KEYS and k not in Schema.CONTINUOUS_KEYS]
+                if other:
+                    errors.append(
+                        _error(
+                            f"{path}.page",
+                            f"a continuous break changes only columns; {', '.join(other)} need a new page: "
+                            "drop start, or move them to a break of their own",
+                            "section_continuous_invalid",
+                        )
+                    )
         self._validate_page(page, self._stretch_at.get(path, {"page": page}), f"{path}.page", errors)
 
     def _validate_heading(self, block: dict, path: str, errors: list[dict[str, str]]) -> None:
@@ -875,6 +1022,33 @@ class Validator:
                 continue
             for inner, inner_at in _inner_blocks(block, at):
                 self._refuse_in_footnote(inner, inner_at, errors, depth + 1)
+
+
+def _validate_inherited_columns(stretch: dict[str, Any], doc: dict[str, Any], errors: list[dict[str, str]]) -> None:
+    """Columns a stretch takes from before its break are checked against ITS page, which
+    may be narrower: landscape widths carried onto a portrait page."""
+    at = stretch["break"]
+    if at is None:
+        return
+    own = doc["blocks"][at].get("page")
+    page = stretch["doc"].get("page")
+    columns = page.get("columns") if isinstance(page, dict) else None
+    if (isinstance(own, dict) and "columns" in own) or not isinstance(columns, dict):
+        return
+    probe: list[dict[str, str]] = []
+    _validate_columns(columns, None, "x", probe)
+    if probe:
+        return  # its own page reports what is wrong with it
+    if not Schema.columns_fit(columns, Schema.text_twips(stretch["doc"])):
+        errors.append(
+            _error(
+                f"blocks[{at}].page.columns",
+                "the columns this break carries on from before it: "
+                + _too_wide(Schema.column_count(columns), Schema.text_width(stretch["doc"]))
+                + "; set columns on this break",
+                "columns_too_wide",
+            )
+        )
 
 
 def _inner_blocks(block: dict, at: str) -> list[tuple[list, str]]:

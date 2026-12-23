@@ -149,6 +149,12 @@ def is_scalar(value: Any) -> bool:
     return isinstance(value, (int, float, str, bool))
 
 
+def is_php_int(value: Any) -> bool:
+    """PHP's `is_int()` on a decoded JSON value: a whole number of 64 bits. A longer
+    one decodes to a float there, so it is not an int here either."""
+    return isinstance(value, int) and not isinstance(value, bool) and -(2**63) <= value < 2**63
+
+
 def is_list(value: Any) -> bool:
     """PHP's `array_is_list()` for the JSON shapes this model uses.
 

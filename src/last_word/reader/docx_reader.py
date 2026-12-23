@@ -131,6 +131,9 @@ BOX_EDGES = ("top", "left", "bottom", "right")
 
 TABLE_EDGES = ("top", "left", "bottom", "right", "insideH", "insideV")
 
+#: Marks the "\n" run a `w:br w:type="column"` reads as, until its paragraph is split.
+_COLUMN_MARK = "\0columnBreak"
+
 #: Page sizes in twips, portrait -- mirrors the writer's table.
 PAGE_SIZES = {
     "letter": (12240, 15840),
@@ -401,6 +404,8 @@ class DocxReader:
         # The section's text column in twips, read before any block so a chart
         # that spans it -- the writer's default -- reads back without a size.
         self._content_width = 9360
+        # How many columns the section being read has.
+        self._section_columns = 1
         self._source_kind = office_template.DOCUMENT
         # The document's footnotes, by `w:id`, from the part its `footnotes`
         # relationship names: its own `w:footnote` elements (separators and
@@ -441,8 +446,10 @@ class DocxReader:
         self._section_cursor = 0
         self._section_targets = {}
         self._notes = []
-        self._content_width = _content_width_of(sections[0])
         page = self._page_of(sections[0], root)
+        columns = (page or {}).get("columns")
+        self._content_width = Schema.column_text_twips(columns, _content_width_of(sections[0]))
+        self._section_columns = Schema.column_count(columns)
         self._plan_sections(sections, page or {})
         dropped += _dropped_by_first_section(sections[0])
         blocks = self._parse_block_container(body, True) if body is not None else []
@@ -484,30 +491,41 @@ class DocxReader:
         page = _parse_page(sect_pr) or {}
         page.update(self._parse_bands(sect_pr))
         page.update(_parse_page_decoration(sect_pr, document))
+        columns, _ = _parse_columns(sect_pr)
+        if columns is not None:
+            page["columns"] = columns
         return page or None
 
     def _plan_sections(self, sections: list[ET.Element | None], first: dict[str, Any]) -> None:
         """What ending each section does to the blocks. `w:type` says how a section
         STARTS, so the break between sections k-1 and k is decided by section k's type;
-        absent is nextPage. A continuous section that does not break leaves the model's
-        page as it was. Mirrors PHP `DocxReader::planSections()`.
+        absent is nextPage. A continuous one of the same size and orientation is a break
+        `{start: "continuous"}` that changes only the columns; anything else it changes
+        is reported, and the next section is compared with the page the model actually
+        has. Mirrors PHP `DocxReader::planSections()`.
         """
         current = first
         for sect_pr in sections[1:]:
+            mark = len(self._notes)
             following = self._page_of(sect_pr) or {}
+            notes = self._notes[mark:]
+            del self._notes[mark:]
             known_paper = _paper_known(sect_pr)
             change = _page_change(current, following, known_paper)
             reshaped = "orientation" in change or "size" in change
             type_el = _first_child_by_name(sect_pr, "type") if sect_pr is not None else None
             section_type = _w_attr(type_el, "val") if type_el is not None else None
-            breaks = section_type != "continuous" or reshaped
 
-            dropped = 0
-            if not breaks:
-                dropped += 1
+            dropped = _parse_columns(sect_pr)[1]
+            if section_type == "continuous" and not reshaped:
+                # On the same page: the columns change, and nothing else can.
+                dropped += 1 if any(key != "columns" for key in change) else 0
+                change = {"start": "continuous", **({"columns": change["columns"]} if "columns" in change else {})}
+                current = {key: value for key, value in current.items() if key != "columns"}
+                if "columns" in following:
+                    current["columns"] = following["columns"]
             else:
                 dropped += 0 if section_type in (None, "nextPage", "continuous") else 1
-                dropped += 1 if _columns(sect_pr) > 1 else 0
                 if not known_paper:
                     following = {key: value for key, value in following.items() if key != "size"}
                     if "size" in current:
@@ -516,7 +534,13 @@ class DocxReader:
             dropped += 1 if _restarts(sect_pr, True) else 0
             dropped += 0 if known_paper else 1
             self._section_plan.append(
-                {"break": change if breaks else None, "width": _content_width_of(sect_pr), "dropped": dropped}
+                {
+                    "break": change,
+                    "width": Schema.column_text_twips(current.get("columns"), _content_width_of(sect_pr)),
+                    "columns": Schema.column_count(current.get("columns")),
+                    "dropped": dropped,
+                    "notes": notes,
+                }
             )
 
     def _end_section(self, blocks: list[dict[str, Any]]) -> None:
@@ -526,10 +550,20 @@ class DocxReader:
         plan = self._section_plan[self._section_cursor]
         self._section_cursor += 1
         self._content_width = plan["width"]
+        self._section_columns = plan["columns"]
+        at = f"/blocks/{len(blocks)}"
+        self._notes.extend({**note, "where": at + note["where"]} for note in plan["notes"])
         if plan["dropped"] > 0:
-            self._notes.append({"where": f"/blocks/{len(blocks)}", "kind": "layout-not-preserved", "count": plan["dropped"]})
-        if plan["break"] is not None:
-            blocks.append({"type": "pageBreak", "page": plan["break"]})
+            self._notes.append({"where": at, "kind": "layout-not-preserved", "count": plan["dropped"]})
+        blocks.append({"type": "pageBreak", "page": plan["break"]})
+
+    def _note_once(self, where: str, kind: str) -> None:
+        """One more of `kind` at `where`: one entry a pair, counted. Never document text."""
+        for note in self._notes:
+            if note["where"] == where and note["kind"] == kind:
+                note["count"] += 1
+                return
+        self._notes.append({"where": where, "kind": kind, "count": 1})
 
     def _parse_bands(self, sect_pr: ET.Element) -> dict[str, dict[str, Any]]:
         """The section's headers and footers, by model key, in `Schema.PAGE_BANDS` order.
@@ -1009,6 +1043,22 @@ class DocxReader:
                 continue  # unknown body-level construct -- skip
 
             p = self._parse_paragraph_node(node)
+            # A column break is a block only where the model can hold one: a body
+            # paragraph or heading at the top level, in a section it reads with columns.
+            # Anywhere else it stays the newline it reads as, so the words either side
+            # stay apart, and each break is reported.
+            split = (
+                p["segments"] is not None
+                and top_level
+                and self._section_columns > 1
+                and p["numPr"] is None
+                and p["style"] != "CodeBlock"
+                and not (p["style"] == "Quote" and not inside_quote)
+                and not (p["style"] == "Title" and self._title is None)
+            )
+            if p["segments"] is not None and not split:
+                for _ in range(len(p["segments"]) - 1):
+                    self._note_once("/blocks", "layout-not-preserved")
 
             # Header/footer only: a picture before the paragraph's text -- a logo
             # beside an address -- goes first.
@@ -1057,10 +1107,6 @@ class DocxReader:
             # (unusual, but legal) still becomes a paragraph first.
             has_text = _plain_text(p["runs"]) != ""
 
-            if p["pageBreak"] and not has_text and not p["images"]:
-                blocks.append({"type": "pageBreak"})
-                continue
-
             level = None
             if p["style"] is not None:
                 match = _HEADING_STYLE.match(p["style"])
@@ -1068,6 +1114,32 @@ class DocxReader:
                     level = min(int(match.group(1)), 6)
             if level is None and p["outlineLvl"] is not None:
                 level = min(p["outlineLvl"] + 1, 6)
+
+            if split:
+                # The paragraph between breaks, each break a block. Its pictures and any
+                # page break follow, as for a paragraph that does not split.
+                for k, segment in enumerate(p["segments"]):
+                    if k > 0:
+                        blocks.append({"type": "columnBreak"})
+                    if not segment:
+                        continue
+                    piece: dict[str, Any] = (
+                        {"type": "heading", "level": level, "runs": segment}
+                        if level is not None and _plain_text(segment) != ""
+                        else {"type": "paragraph", "runs": segment}
+                    )
+                    if p["align"] is not None:
+                        piece["align"] = p["align"]
+                    piece.update(copy.deepcopy(p["props"]))
+                    blocks.append(piece)
+                blocks.extend(p["images"])
+                if p["pageBreak"]:
+                    blocks.append({"type": "pageBreak"})
+                continue
+
+            if p["pageBreak"] and not has_text and not p["images"]:
+                blocks.append({"type": "pageBreak"})
+                continue
 
             if level is not None and has_text:
                 heading: dict[str, Any] = {
@@ -1233,6 +1305,15 @@ class DocxReader:
         runs = self._parse_inline_container(p, None, state)
         props = _parse_paragraph_properties(p_pr)
 
+        # The runs between column breaks, for a paragraph that splits there; and the runs
+        # with each break a newline, for one that cannot.
+        segments: list[list[dict[str, Any]]] = [[]]
+        for run in runs:
+            if run.pop(_COLUMN_MARK, False):
+                segments.append([])
+            else:
+                segments[-1].append(run)
+
         return {
             "style": style,
             "align": align,
@@ -1242,6 +1323,7 @@ class DocxReader:
             "bottomBorder": bottom_border,
             "pageBreak": state["pageBreak"],
             "codeLanguage": code_language,
+            "segments": [_merge_runs(copy.deepcopy(s)) for s in segments] if len(segments) > 1 else None,
             "runs": _merge_runs(runs),
             "images": state["images"],
             "leading": state["leading"],
@@ -1282,7 +1364,9 @@ class DocxReader:
                     inner: list[dict[str, Any]], out: list[dict[str, Any]] = out, token: str = _field_token(_w_attr(node, "instr") or "")
                 ) -> None:
                     # The field's token as text, in its cached result's formatting.
-                    out.append({**(inner[0] if inner else {}), "text": token})
+                    first = dict(inner[0]) if inner else {}
+                    first.pop(_COLUMN_MARK, None)
+                    out.append({**first, "text": token})
                     state["seenText"] = True
 
                 stack.append((iter(list(node)), current_link, [], token_run))
@@ -1351,6 +1435,10 @@ class DocxReader:
             elif name == "br":
                 if _w_attr(node, "type") == "page":
                     state["pageBreak"] = True
+                elif _w_attr(node, "type") == "column":
+                    # A run of its own, so the paragraph can split there.
+                    flush()
+                    out.append({**self._run_from("\n", props, link), _COLUMN_MARK: True})
                 else:
                     text += "\n"
             elif name == "tab":
@@ -1761,19 +1849,111 @@ def _page_change(before: dict[str, Any], after: dict[str, Any], known_paper: boo
             out[key] = {"blocks": []}
     if after.get("border") != before.get("border"):
         out["border"] = after.get("border") or {"style": "none"}
+    if after.get("columns", {"count": 1}) != before.get("columns", {"count": 1}):
+        out["columns"] = after.get("columns", {"count": 1})
     return out
 
 
 def _dropped_by_first_section(sect_pr: ET.Element | None) -> int:
     """What the first section asks for that the model cannot hold."""
-    return (1 if _columns(sect_pr) > 1 else 0) + (1 if _restarts(sect_pr, False) else 0) + (0 if _paper_known(sect_pr) else 1)
+    return _parse_columns(sect_pr)[1] + (1 if _restarts(sect_pr, False) else 0) + (0 if _paper_known(sect_pr) else 1)
 
 
-def _columns(sect_pr: ET.Element | None) -> int:
-    """`w:cols w:num`, 1 when absent."""
+def _twips_attr(value: str | None) -> int | None:
+    """A twips attribute as an int, or None when it is not a whole number of at most nine digits."""
+    if value is None or len(value) > 64 or re.fullmatch(r"\s*-?\d{1,9}\s*", value, re.ASCII) is None:
+        return None
+    return int(value)
+
+
+def _parse_columns(sect_pr: ET.Element | None) -> tuple[dict[str, Any] | None, int]:
+    """A section's `w:cols` (ISO/IEC 29500-1 17.6.4) as the model's `columns`, or None
+    for one column, and whether a setting had to change to get there (0 or 1).
+
+    Unequal columns are the `w:col` children unless `w:equalWidth` is on; Word writes
+    them with no `w:num`. What the model cannot hold degrades, never by dropping text: a
+    count past the most is clamped; unusable widths make the columns equal; a bad gap is
+    the default; and columns that do not fit become the nearest that do. At most
+    `MAX_COLUMNS` + 1 `w:col` are looked at: the children are attacker-supplied.
+    PHP `parseColumns()`."""
     cols = _first_child_by_name(sect_pr, "cols") if sect_pr is not None else None
-    num = _w_attr(cols, "num") if cols is not None else None
-    return php_int(num) if is_numeric(num) else 1
+    if cols is None:
+        return None, 0
+    degraded = False
+    children: list[ET.Element] = []
+    too_many = False
+    for node in cols:
+        if _local(node.tag) == "col":
+            if len(children) == Schema.MAX_COLUMNS:
+                too_many = True
+                break
+            children.append(node)
+    equal_attr = _w_attr(cols, "equalWidth")
+    equal = not children or (equal_attr is not None and _toggle_on(equal_attr))
+
+    num = _w_attr(cols, "num")
+    if num is None:
+        count = 1 if equal else len(children)
+    elif re.fullmatch(r"\s*-?\d+\s*", num, re.ASCII) is None:
+        degraded = True
+        count = 1
+    else:
+        count = php_int(num.strip())
+        if count < 1:
+            degraded = True
+            count = 1
+    if too_many and not equal:
+        degraded = True
+        equal = True
+        if num is None:
+            count = 1
+    if count > Schema.MAX_COLUMNS:
+        degraded = True
+        count = Schema.MAX_COLUMNS
+
+    columns: dict[str, Any] = {"count": count}
+    if not equal and len(children) != count:
+        degraded = True  # fewer w:col than w:num: equal columns at w:num
+        equal = True
+    if not equal and count > 1:
+        widths: list[float | int] = []
+        gaps: list[float | int] = []
+        for i, col in enumerate(children):
+            w = _twips_attr(_w_attr(col, "w"))
+            raw_gap = _w_attr(col, "space")
+            gap = 0 if raw_gap is None else _twips_attr(raw_gap)
+            if w is None or w < 1 or (i < count - 1 and (gap is None or gap < 0)):
+                widths = []
+                break
+            widths.append(Schema.tidy_points(w / 20))
+            if i < count - 1 and gap is not None:
+                gaps.append(Schema.tidy_points(gap / 20))
+        if not widths or min(widths) < Schema.MIN_COLUMN_WIDTH:
+            degraded = True
+            equal = True
+        else:
+            columns["widths"] = widths
+            if len(set(gaps)) != 1:
+                columns["spaces"] = gaps
+            elif gaps[0] != Schema.COLUMN_SPACE_DEFAULT:
+                columns["space"] = gaps[0]
+    if equal and count > 1:
+        space_attr = _w_attr(cols, "space")
+        space = 720 if space_attr is None else _twips_attr(space_attr)
+        if space is None or space < 0:
+            degraded = True
+            space = 720
+        if space != 720:
+            columns["space"] = Schema.tidy_points(space / 20)
+    separator = _w_attr(cols, "sep")
+    if count > 1 and separator is not None and _toggle_on(separator):
+        columns["separator"] = True
+    if count > 1:
+        fitted = Schema.fit_columns(columns, _content_width_of(sect_pr))
+        if fitted != columns:
+            degraded = True
+            columns = fitted
+    return (columns if Schema.column_count(columns) > 1 else None), 1 if degraded else 0
 
 
 def _restarts(sect_pr: ET.Element | None, later: bool) -> bool:

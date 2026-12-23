@@ -13,7 +13,7 @@ import re
 from typing import Any, ClassVar
 
 from ..helpers.chart import SUPPORTED_TYPES as SUPPORTED_CHART_TYPES
-from ..helpers.php import is_numeric, php_float
+from ..helpers.php import is_numeric, is_php_int, php_float, php_int_round
 
 # PHP `/^\s*([A-Za-z]+)(.*)$/s` and `/\\@\s*(?:"([^"]*)"|(\S+))/`, no `/u`.
 _FIELD_WORD = re.compile(r"^\s*([A-Za-z]+)(.*)$", re.DOTALL | re.ASCII)
@@ -39,6 +39,7 @@ class Schema:
         "chart",
         "pageBreak",
         "hr",
+        "columnBreak",
     )
 
     ALIGNMENTS: tuple[str, ...] = ("left", "center", "right", "justify")
@@ -87,7 +88,28 @@ class Schema:
         "evenFooter",
         "background",
         "border",
+        "columns",
+        "start",
     )
+
+    #: The most text columns a section may have: Word's own ceiling. The format sets
+    #: none, so this caps what an agent or a file can make the writer do.
+    MAX_COLUMNS = 45
+
+    #: The narrowest a column may be, in points. This package's rule, not Word's: it is
+    #: what makes "the columns fit the page" a check a count can fail.
+    MIN_COLUMN_WIDTH = 18.0
+
+    #: The gap between columns when `columns.space` does not say: Word's half inch.
+    COLUMN_SPACE_DEFAULT = 36.0
+
+    COLUMNS_KEYS: tuple[str, ...] = ("count", "space", "separator", "widths", "spaces")
+
+    #: How a break's section starts (`pageBreak.page.start`, Word's `w:type`).
+    SECTION_STARTS: tuple[str, ...] = ("nextPage", "continuous")
+
+    #: What a continuous break may change: the columns, and nothing that needs a new page.
+    CONTINUOUS_KEYS: tuple[str, ...] = ("start", "columns")
 
     #: What a page margin is when the document does not say, in points: one
     #: inch each side, and half an inch from the page edge to the header and to
@@ -476,6 +498,7 @@ class Schema:
                             },
                         },
                     }
+        page_props["columns"] = {"$ref": "#/$defs/columns"}
         blocks: dict[str, Any] = {
             "heading": {
                 "type": "object",
@@ -671,7 +694,19 @@ class Schema:
                             "break. {} starts a new stretch with nothing changed. Only on a top-level break, not "
                             "one in a quote or a table cell. Word: a section break."
                         ),
-                        "properties": {k: v for k, v in page_props.items() if k != "background"},
+                        "properties": {
+                            "start": {
+                                "enum": list(Schema.SECTION_STARTS),
+                                "description": (
+                                    "How the stretch after this break starts. nextPage (the default) starts a new "
+                                    "page. continuous carries on down the same page, so the columns can change "
+                                    'there: {"type": "pageBreak", "page": {"start": "continuous", "columns": '
+                                    '{"count": 3}}} under a one-column masthead. A continuous break changes only '
+                                    "columns; anything else needs a new page. start is never inherited. Word: w:type."
+                                ),
+                            },
+                            **{k: v for k, v in page_props.items() if k != "background"},
+                        },
                     },
                 },
             },
@@ -679,6 +714,16 @@ class Schema:
                 "type": "object",
                 "required": ["type"],
                 "properties": {"type": {"const": "hr"}},
+            },
+            "columnBreak": {
+                "type": "object",
+                "required": ["type"],
+                "description": (
+                    "Ends the current text column: what follows starts at the top of the next one (Word: w:br "
+                    'w:type="column"). Only at the top level of the body, in a stretch whose page has columns '
+                    "of 2 or more."
+                ),
+                "properties": {"type": {"const": "columnBreak"}},
             },
         }
 
@@ -743,6 +788,51 @@ class Schema:
                 "boxBorders": box_borders,
                 "tableBorders": table_borders,
                 "boxSides": box_sides,
+                "columns": {
+                    "type": "object",
+                    "required": ["count"],
+                    "additionalProperties": False,
+                    "description": (
+                        'Newspaper columns for the page, or for the stretch after a break: {"count": 2} is two '
+                        'equal columns half an inch apart; {"count": 3, "space": 12, "separator": true} three with '
+                        'a 12pt gap and a line between; {"count": 2, "widths": [312, 138], "space": 18} a main '
+                        "column and a sidebar. Text flows down each column and on to the next; a columnBreak block "
+                        'moves on early. Inherited by later breaks like every page key; {"count": 1} goes back to '
+                        "one column. Columns and gaps must fit the text width, and no column may be narrower than "
+                        "18pt. Word: w:cols."
+                    ),
+                    "properties": {
+                        "count": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": Schema.MAX_COLUMNS,
+                            "description": f"How many columns, 1 to {Schema.MAX_COLUMNS}. With 1, no other key.",
+                        },
+                        "space": {
+                            "type": "number",
+                            "minimum": 0,
+                            "description": (
+                                "Points between each pair of columns. 36 (half an inch) by default; 0 is allowed."
+                            ),
+                        },
+                        "separator": {"type": "boolean", "description": "A vertical line between the columns."},
+                        "widths": {
+                            "type": "array",
+                            "items": {"type": "number", "minimum": Schema.MIN_COLUMN_WIDTH},
+                            "description": (
+                                "Unequal columns: each width in points, one per column. Absent, the columns are equal."
+                            ),
+                        },
+                        "spaces": {
+                            "type": "array",
+                            "items": {"type": "number", "minimum": 0},
+                            "description": (
+                                "With widths only, instead of space: the gap after each column but the last, "
+                                "count - 1 of them."
+                            ),
+                        },
+                    },
+                },
                 "pageMargins": {
                     "type": "object",
                     "additionalProperties": False,
@@ -887,9 +977,9 @@ class Schema:
     @staticmethod
     def _merge_page(page: dict[str, Any], change: dict[str, Any]) -> dict[str, Any]:
         """A break's `page` over the page before it: margins side by side, every other
-        key replaced whole, the first-page bands never carried over. A background has no
+        key replaced whole, the first-page bands and `start` never carried over. A background has no
         place on a break (validation refuses it) and is ignored here."""
-        out = {key: value for key, value in page.items() if key not in ("firstHeader", "firstFooter")}
+        out = {key: value for key, value in page.items() if key not in ("firstHeader", "firstFooter", "start")}
         for key, value in change.items():
             if value is None or key == "background":
                 continue
@@ -939,6 +1029,126 @@ class Schema:
         except OverflowError:
             return False
 
+    # ─── Columns ─────────────────────────────────────────────────────────
+
+    @staticmethod
+    def text_width(doc: Any) -> float:
+        """The page width, after orientation, less the left and right margins, in points."""
+        width, _ = Schema.page_size(doc)
+        margins = Schema.page_margins(doc)
+        return width - margins["left"] - margins["right"]
+
+    @staticmethod
+    def text_twips(doc: Any) -> int:
+        """The same width in twips, rounded as the writer rounds it: the page and each
+        margin to the twip, then subtracted. Columns are measured against this, so what
+        validates is exactly what the writer can write unscaled."""
+        width, _ = Schema.page_size(doc)
+        margins = Schema.page_margins(doc)
+        return php_int_round(width * 20) - php_int_round(margins["left"] * 20) - php_int_round(margins["right"] * 20)
+
+    @staticmethod
+    def column_count(columns: Any) -> int:
+        """The count a `columns` value means: 1 for none, or for anything that is no valid count."""
+        count = columns.get("count") if isinstance(columns, dict) else None
+        return count if is_php_int(count) and 1 <= count <= Schema.MAX_COLUMNS else 1
+
+    @staticmethod
+    def column_geometry(columns: dict[str, Any], text_width: float) -> dict[str, list[float]]:
+        """Every column's width and every gap, in points, for a valid-shaped `columns`:
+        `widths` as given, or equal columns sharing what the gaps leave. Gaps are
+        `spaces`, or `space` between each pair. PHP `Schema::columnGeometry()`."""
+        count = Schema.column_count(columns)
+        if count == 1:
+            return {"widths": [text_width], "spaces": []}
+        space = columns.get("space")
+        given = columns.get("spaces")
+        if isinstance(given, list) and len(given) == count - 1:
+            spaces = [_float(v) for v in given]
+        else:
+            spaces = [float(space) if Schema.is_finite_number(space) else Schema.COLUMN_SPACE_DEFAULT] * (count - 1)
+        widths = columns.get("widths")
+        if isinstance(widths, list) and len(widths) == count:
+            return {"widths": [_float(v) for v in widths], "spaces": spaces}
+        return {"widths": [(text_width - sum(spaces)) / count] * count, "spaces": spaces}
+
+    @staticmethod
+    def columns_fit(columns: dict[str, Any], text_twips: int) -> bool:
+        """Whether a valid-shaped `columns` fits a text width in twips: every column at
+        least `MIN_COLUMN_WIDTH`, and columns and gaps, each rounded to the twip as the
+        writer writes it, no wider than the text. No slack: one twip over is refused,
+        because the writer could only write it scaled. PHP `Schema::columnsFit()`."""
+        count = Schema.column_count(columns)
+        if count == 1:
+            return True
+        geometry = Schema.column_geometry(columns, text_twips / 20)
+        gaps = 0
+        for gap in geometry["spaces"]:
+            twips = _twips_of(gap)
+            if twips is None:
+                return False
+            gaps += twips
+        least = php_int_round(Schema.MIN_COLUMN_WIDTH * 20)
+        widths = columns.get("widths")
+        if not isinstance(widths, list) or len(widths) != count:
+            return max(0, text_twips - gaps) // count >= least and gaps + count * least <= text_twips
+        total = gaps
+        for width in geometry["widths"]:
+            twips = _twips_of(width)
+            if twips is None or twips < least:
+                return False
+            total += twips
+        return total <= text_twips
+
+    @staticmethod
+    def fit_columns(columns: dict[str, Any], text_twips: int) -> dict[str, Any]:
+        """The nearest columns that fit: unequal widths become equal; then the gap shrinks
+        to what is left once every column is `MIN_COLUMN_WIDTH`; then, with no gap, as
+        many columns as the width holds. The repairer and the reader share it, so a
+        hostile file and a hostile agent end up with the same document. Returns
+        `columns` itself when it fits. PHP `Schema::fitColumns()`."""
+        if Schema.columns_fit(columns, text_twips):
+            return columns
+        columns = {key: value for key, value in columns.items() if key != "widths"}
+        if columns.get("spaces") is not None:
+            columns["space"] = Schema.tidy_points(min(_float(v) for v in columns.pop("spaces")))
+            if float(columns["space"]) == Schema.COLUMN_SPACE_DEFAULT:
+                del columns["space"]
+        if Schema.columns_fit(columns, text_twips):
+            return columns
+        count = Schema.column_count(columns)
+        least = php_int_round(Schema.MIN_COLUMN_WIDTH * 20)
+        room = text_twips - count * least
+        if count > 1 and room >= 0:
+            columns["space"] = Schema.tidy_points(room // (count - 1) / 20)
+            return columns
+        fits = max(0, text_twips) // least
+        if fits < 2:
+            return {"count": 1}
+        out: dict[str, Any] = {"count": min(fits, Schema.MAX_COLUMNS), "space": 0}
+        if columns.get("separator") is True:
+            out["separator"] = True
+        return out
+
+    @staticmethod
+    def tidy_points(points: float) -> float | int:
+        """A points value as the reader gives it back: an int when it is whole."""
+        return int(points) if math.isfinite(points) and abs(points) < 1e15 and points == math.floor(points) else points
+
+    @staticmethod
+    def column_text_twips(columns: Any, text_twips: int) -> int:
+        """The width a table, chart or image lays itself out against in a section: its
+        text width, or with columns the NARROWEST column, since a block may land in any.
+        The writer and the reader both ask here. PHP `Schema::columnTextTwips()`."""
+        count = Schema.column_count(columns)
+        if not isinstance(columns, dict) or count == 1:
+            return text_twips
+        widths = columns.get("widths")
+        if isinstance(widths, list) and len(widths) == count:
+            return max(1, min(php_int_round(_float(v) * 20) for v in widths))
+        gaps = sum(php_int_round(v * 20) for v in Schema.column_geometry(columns, text_twips / 20)["spaces"])
+        return max(1, max(0, text_twips - gaps) // count)
+
     @staticmethod
     def page_margins(doc: Any) -> dict[str, float]:
         """Every page margin and both header/footer distances, in points, defaults filled in.
@@ -968,6 +1178,16 @@ class Schema:
             "header": value("header", Schema.PAGE_BAND_DISTANCE_DEFAULT),
             "footer": value("footer", Schema.PAGE_BAND_DISTANCE_DEFAULT),
         }
+
+
+def _float(value: Any) -> float:
+    """PHP's `(float)` on a document's own value: 0.0 for what is not a number."""
+    return php_float(value) if is_numeric(value) else 0.0
+
+
+def _twips_of(points: float) -> int | None:
+    """Points to twips as the writer rounds them, or None for a value no twip count can hold."""
+    return php_int_round(points * 20) if math.isfinite(points) and abs(points) < 1e12 else None
 
 
 def _chart_option_json_schema() -> dict[str, Any]:

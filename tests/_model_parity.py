@@ -83,7 +83,12 @@ def problems(docs: dict[str, dict[str, Any]], read_options: dict[str, Any] | Non
             if list(mine) != list(php):
                 out.append(f"{name}: parts {list(mine)} are not PHP's {list(php)}")
             for part in php:
-                if part in mine and mine[part] != php[part]:
+                if part.endswith(".xlsx") and part in mine:
+                    # A zip in the zip: its envelope is each language's own, its parts are not.
+                    ours_raw, php_raw = _oracle.parts(ours["result"])[part], _oracle.parts(base64.b64decode(written["base64"]))[part]
+                    if _oracle.parts(ours_raw) != _oracle.parts(php_raw):
+                        out.append(f"{name}: {part} differs")
+                elif part in mine and mine[part] != php[part]:
                     out.append(f"{name}: {part} differs{_first_difference(mine[part], php[part])}")
             pairs.append(("read", last_word.read(ours["result"], **python_options), written["read"]))
         for what, a, b in pairs:

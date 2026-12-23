@@ -304,11 +304,11 @@ MARGINS = '<w:pgMar w:top="720" w:right="1440" w:bottom="1440" w:left="1440" w:h
         ("nextPage", PORTRAIT, [{"type": "pageBreak", "page": {}}], []),
         ("oddPage", PORTRAIT, [{"type": "pageBreak", "page": {}}], [NOTE]),
         ("evenPage", LANDSCAPE, [{"type": "pageBreak", "page": {"orientation": "landscape"}}], [NOTE]),
-        ("continuous", PORTRAIT, [], [NOTE]),
+        ("continuous", PORTRAIT, [{"type": "pageBreak", "page": {"start": "continuous"}}], []),
         ("continuous", LANDSCAPE, [{"type": "pageBreak", "page": {"orientation": "landscape"}}], []),
         ("continuous", '<w:pgSz w:w="11906" w:h="16838"/>', [{"type": "pageBreak", "page": {"size": "a4"}}], []),
-        ("continuous", PORTRAIT + MARGINS, [], [NOTE]),
-        ("continuous", PORTRAIT + '<w:cols w:num="2"/>', [], [NOTE]),
+        ("continuous", PORTRAIT + MARGINS, [{"type": "pageBreak", "page": {"start": "continuous"}}], [NOTE]),
+        ("continuous", PORTRAIT + '<w:cols w:num="2"/>', [{"type": "pageBreak", "page": {"start": "continuous", "columns": {"count": 2}}}], []),
     ],
 )
 def test_maps_each_section_start(section_type: str, following: str, breaks: list[Any], notes: list[Any]) -> None:
@@ -317,8 +317,8 @@ def test_maps_each_section_start(section_type: str, following: str, breaks: list
     assert doc.get("unrepresented", []) == notes
 
 
-@pytest.mark.parametrize("inner", [PORTRAIT + '<w:cols w:num="3"/>', PORTRAIT + '<w:pgNumType w:start="5"/>', '<w:pgSz w:w="10000" w:h="14000"/>'])
-def test_reports_columns_a_restart_and_unknown_paper(inner: str) -> None:
+@pytest.mark.parametrize("inner", [PORTRAIT + '<w:pgNumType w:start="5"/>', '<w:pgSz w:w="10000" w:h="14000"/>'])
+def test_reports_a_restart_and_unknown_paper(inner: str) -> None:
     doc = last_word.read(docx(P + f"<w:sectPr>{inner}</w:sectPr>"))
     assert "page" not in doc
     assert doc["unrepresented"] == [{"where": "/page", "kind": "layout-not-preserved", "count": 1}]

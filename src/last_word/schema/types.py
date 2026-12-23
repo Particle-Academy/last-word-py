@@ -13,7 +13,7 @@ a document literal.
 
 from __future__ import annotations
 
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 Alignment = Literal["left", "center", "right", "justify"]
 
@@ -109,8 +109,23 @@ class ChartBlock(TypedDict, total=False):
     alt: str
 
 
+class Columns(TypedDict, total=False):
+    """A page's text columns, in points. Only `count` is required."""
+
+    count: int
+    space: float
+    separator: bool
+    widths: list[float]
+    spaces: list[float]
+
+
 class PageBreakBlock(TypedDict, total=False):
     type: Literal["pageBreak"]
+    page: dict[str, Any]
+
+
+class ColumnBreakBlock(TypedDict):
+    type: Literal["columnBreak"]
 
 
 class HrBlock(TypedDict, total=False):
@@ -128,6 +143,7 @@ Block = (
     | ChartBlock
     | PageBreakBlock
     | HrBlock
+    | ColumnBreakBlock
 )
 
 
@@ -163,6 +179,8 @@ class Doc(TypedDict, total=False):
 class ValidationError(TypedDict):
     path: str
     message: str
+    #: Stable, and only on the newer refusals (`columns_too_wide`, ...).
+    code: NotRequired[str]
 
 
 class RepairResult(TypedDict):
@@ -182,6 +200,8 @@ __all__ = [
     "Block",
     "ChartBlock",
     "CodeBlock",
+    "ColumnBreakBlock",
+    "Columns",
     "Doc",
     "HeadingBlock",
     "HrBlock",

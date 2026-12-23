@@ -351,10 +351,6 @@ TEMPLATE_GAP = (
     "last-word#5) are unported."
 )
 KNOWN_GAPS: dict[str, str] = {
-    "0092-read-file-section-starts": (
-        "a continuous section with columns: this port has no text columns and no continuous "
-        "break yet (PHP 0.22.0)"
-    ),
     "0054-template-letterhead-every-page": TEMPLATE_GAP,
     "0055-template-first-page-only-false": TEMPLATE_GAP,
     "0056-template-first-page-only": TEMPLATE_GAP,

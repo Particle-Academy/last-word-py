@@ -20,6 +20,8 @@ caller reuses the document.
 
 from __future__ import annotations
 
+import json
+import math
 import re
 from typing import Any
 
@@ -27,9 +29,11 @@ from ..helpers.php import (
     debug_type,
     is_list,
     is_numeric,
+    is_php_int,
     is_scalar,
     php_float,
     php_int,
+    php_round,
     php_str,
     php_truthy,
 )
@@ -72,15 +76,140 @@ class Repairer:
 
         out["blocks"] = self._repair_blocks(out["blocks"], "blocks")
         if isinstance(out.get("page"), dict):
+            if "start" in out["page"]:
+                out["page"] = {key: value for key, value in out["page"].items() if key != "start"}
+                self._note("page.start", "removed start from the document page: it says how a break's stretch begins")
             out["page"] = self._repair_page(out["page"], "page")
+        self._repair_columns_fit(out)
 
         return {"doc": out, "notes": self._notes}
+
+    def _repair_columns_shape(self, columns: Any, path: str) -> dict[str, Any] | None:
+        """A `columns` value's shape: not an object, or no usable count, and it goes (None);
+        a count past the most is clamped; unknown keys go; a bad gap becomes 0 or the
+        default; bad `widths` or `spaces` go, so the columns are equal. Whether it FITS is
+        `_repair_columns_fit()`'s question. PHP `repairColumnsShape()`."""
+        if not isinstance(columns, dict) or not columns:
+            self._note(path, "removed columns that are not an object: one column")
+            return None
+        count = columns.get("count")
+        if isinstance(count, str) and re.match(r"^\s*\d+\s*$", count, re.ASCII):
+            count = php_int(count)
+        elif isinstance(count, float) and abs(count) < 1e9 and count == math.floor(count):
+            count = int(count)
+        if not is_php_int(count) or count < 1:
+            self._note(path, "removed columns with no whole count of 1 or more: one column")
+            return None
+        if count > Schema.MAX_COLUMNS:
+            self._note(f"{path}.count", f"set columns count {count} to {Schema.MAX_COLUMNS}, the most Word allows")
+            count = Schema.MAX_COLUMNS
+        unknown = sum(1 for key in columns if key not in Schema.COLUMNS_KEYS)
+        if unknown:
+            # The keys are the document's own strings: counted, never echoed.
+            self._note(
+                path,
+                f"dropped {unknown} key{'' if unknown == 1 else 's'} columns does not take (count, space, separator, widths, spaces)",
+            )
+        if count == 1:
+            if len(columns) > 1:
+                self._note(path, 'one column takes no other key: kept {"count": 1}')
+            return {"count": 1}
+        out: dict[str, Any] = {"count": count}
+        if "space" in columns:
+            space = columns["space"]
+            if Schema.is_finite_number(space) and space >= 0:
+                out["space"] = space
+            elif Schema.is_finite_number(space):
+                out["space"] = 0
+                self._note(f"{path}.space", "set a negative column gap to 0")
+            else:
+                self._note(f"{path}.space", f"dropped a column gap that is not a number: {php_str(Schema.COLUMN_SPACE_DEFAULT)}pt")
+        if "separator" in columns:
+            if not isinstance(columns["separator"], bool):
+                self._note(f"{path}.separator", "coerced the column separator to true or false")
+            if php_truthy(columns["separator"]):
+                out["separator"] = True
+        widths = columns.get("widths")
+        if widths is not None:
+            if (
+                isinstance(widths, list)
+                and len(widths) == count
+                and all(Schema.is_finite_number(w) and w >= Schema.MIN_COLUMN_WIDTH for w in widths)
+            ):
+                out["widths"] = widths
+            else:
+                self._note(
+                    f"{path}.widths",
+                    "dropped column widths that are not one number of at least "
+                    f"{php_str(Schema.MIN_COLUMN_WIDTH)}pt per column: equal columns",
+                )
+        if "spaces" in columns:
+            spaces = columns["spaces"]
+            if (
+                "widths" in out
+                and "space" not in columns
+                and isinstance(spaces, list)
+                and len(spaces) == count - 1
+                and all(Schema.is_finite_number(gap) and gap >= 0 for gap in spaces)
+            ):
+                out["spaces"] = spaces
+            else:
+                self._note(
+                    f"{path}.spaces",
+                    "dropped column gaps that are not one number of 0 or more per gap, with widths and without space",
+                )
+        # In the agent's own order: a repair changes values, not the layout of the JSON.
+        return {key: out[key] for key in columns if key in out}
+
+    def _repair_columns_fit(self, doc: dict[str, Any]) -> None:
+        """What only the whole document can say about columns: each stretch's columns fit
+        ITS text width, inherited ones included (fixed on the break that narrows the page),
+        and a column break sits in a stretch that has columns. Edits `doc`, which is this
+        repair's own copy. PHP `repairColumnsFit()`."""
+        blocks = doc["blocks"]
+        counts: dict[int, int] = {}
+        page = doc.get("page")
+        carried = page.get("columns") if isinstance(page, dict) else None
+        for stretch in Schema.stretches(doc):
+            at = stretch["break"]
+            own = page if at is None else blocks[at].get("page")
+            columns = own["columns"] if isinstance(own, dict) and "columns" in own else carried
+            if isinstance(columns, dict):
+                fitted = Schema.fit_columns(columns, Schema.text_twips(stretch["doc"]))
+                if fitted != columns:
+                    path = "page.columns" if at is None else f"blocks[{at}].page.columns"
+                    width = php_str(php_round(Schema.text_width(stretch["doc"]) * 100) / 100)
+                    self._note(
+                        path,
+                        f"set columns to {json.dumps(fitted, separators=(',', ':'))}: as given they do not fit the text width of {width}pt",
+                    )
+                    # `own` is a copy this repair made, or `[]`, which PHP reads as `{}`.
+                    if at is None:
+                        doc["page"] = {**own, "columns": fitted}
+                    else:
+                        blocks[at] = {**blocks[at], "page": {**(own if isinstance(own, dict) else {}), "columns": fitted}}
+                    columns = fitted
+            carried = columns
+            counts.update(dict.fromkeys(stretch["blocks"], Schema.column_count(columns)))
+        kept = []
+        for i, block in enumerate(blocks):
+            if block.get("type") == "columnBreak" and counts.get(i, 1) < 2:
+                self._note(f"blocks[{i}]", "dropped a columnBreak: its stretch has one column")
+                continue
+            kept.append(block)
+        doc["blocks"] = kept
 
     def _repair_page(self, page: dict[str, Any], at: str) -> dict[str, Any]:
         """A page object, the document's or a break's: its decoration, and the blocks of
         its bands. Returns a copy; never edits it. A band that mixes slots and blocks
         keeps both: which half was meant is a guess."""
         page = self._repair_page_decoration(dict(page), at)
+        if "columns" in page:
+            columns = self._repair_columns_shape(page["columns"], f"{at}.columns")
+            if columns is None:
+                del page["columns"]
+            else:
+                page["columns"] = columns
         for kind in Schema.PAGE_BANDS:
             band = page.get(kind)
             if not isinstance(band, dict) or not is_list(band.get("blocks")):
@@ -191,6 +320,12 @@ class Repairer:
             return self._repair_chart(block, path)
         if block_type == "pageBreak":
             return self._repair_page_break(block, path)
+        if block_type == "columnBreak":
+            # One in a stretch with a single column goes in `_repair_columns_fit()`.
+            if self._context != "body" or re.fullmatch(r"blocks\[[0-9]+\]", path) is None:
+                self._note(path, "dropped a columnBreak: it goes at the top level of the body, not in a quote or a table cell")
+                return None
+            return {"type": "columnBreak"}
         return {"type": "hr"}
 
     def _repair_page_break(self, block: dict[str, Any], path: str) -> dict[str, Any]:
@@ -222,6 +357,18 @@ class Repairer:
         if isinstance(page, dict) and "background" in page:
             page = {key: value for key, value in page.items() if key != "background"}
             self._note(f"{path}.page.background", "removed background from the break: a document has one page colour")
+        if isinstance(page, dict) and "start" in page:
+            if page["start"] not in Schema.SECTION_STARTS:
+                page = {key: value for key, value in page.items() if key != "start"}
+                self._note(f"{path}.page.start", "removed a start that is not nextPage or continuous: the break starts a new page")
+            elif page["start"] == "continuous" and any(
+                key in Schema.PAGE_BREAK_NEAR_MISS_KEYS and key not in Schema.CONTINUOUS_KEYS for key in page
+            ):
+                page = {key: value for key, value in page.items() if key != "start"}
+                self._note(
+                    f"{path}.page.start",
+                    "removed start continuous: the break changes more than columns, so it starts a new page and keeps every change",
+                )
         return {"type": "pageBreak", "page": self._repair_page(page, f"{path}.page") if isinstance(page, dict) else page}
 
     def _repair_heading(self, block: dict[str, Any], path: str) -> dict[str, Any]:

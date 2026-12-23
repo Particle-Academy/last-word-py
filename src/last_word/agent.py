@@ -279,6 +279,22 @@ def describe(doc: dict[str, Any]) -> str:
     if len(stretches) > 1:
         shapes = ["landscape" if (s["doc"].get("page") or {}).get("orientation") == "landscape" else "portrait" for s in stretches]
         lines.append(f"Stretches: {len(stretches)} ({', '.join(shapes)})")
+    # Columns by stretch, so an agent editing a newsletter knows where the column breaks
+    # mean something; absent when the document has none.
+    column_counts = [Schema.column_count((s["doc"].get("page") or {}).get("columns")) for s in stretches]
+    continuous = sum(
+        1
+        for b in blocks
+        if isinstance(b, dict)
+        and b.get("type") == "pageBreak"
+        and isinstance(b.get("page"), dict)
+        and b["page"].get("start") == "continuous"
+    )
+    if max(column_counts) > 1 or "columnBreak" in counts or continuous > 0:
+        lines.append(
+            f"Columns: {', '.join(str(n) for n in column_counts)} (by stretch); "
+            f"column breaks: {counts.get('columnBreak', 0)}; continuous breaks: {continuous}"
+        )
     lines.append(f"Blocks: {len(blocks)}")
     if counts:
         lines.append("Block types: " + ", ".join(f"{n} {t}" for t, n in counts.items()))

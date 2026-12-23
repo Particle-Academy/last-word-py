@@ -54,8 +54,9 @@ Block -> OOXML mapping:
 
 from __future__ import annotations
 
-import json
 import io
+import json
+import math
 import os
 import re
 import zipfile
@@ -280,6 +281,40 @@ def _page_borders_xml(doc: dict[str, Any], page: dict[str, Any]) -> str:
         space = max(0, min(_PAGE_BORDER_MAX_SPACE, php_int_round(space)))
         edges += f'<w:{edge} w:val="{frame["style"]}" w:sz="{sz}" w:space="{space}" w:color="{color}"/>'
     return f'<w:pgBorders w:offsetFrom="{"page" if from_page else "text"}">{edges}</w:pgBorders>'
+
+
+def _columns_xml(columns: Any, text_twips: int) -> tuple[str, int]:
+    """A stretch's w:cols and the width, in twips, its blocks lay out against (the
+    narrowest column). Nothing for one column: absent w:cols is one column. Equal columns
+    are w:num and w:space; unequal ones w:equalWidth="0" with a w:col each, the gap after
+    each but the last. PHP `columnsXml()`."""
+    count = Schema.column_count(columns)
+    if not isinstance(columns, dict) or count == 1:
+        return "", text_twips
+
+    def tw(points: float) -> int:
+        return max(0, php_int_round(points * 20))
+
+    space = columns.get("space")
+    gap = tw(float(space) if Schema.is_finite_number(space) else Schema.COLUMN_SPACE_DEFAULT)
+    separator = ' w:sep="1"' if columns.get("separator") is True else ""
+    opened = f'<w:cols w:num="{count}"{separator} w:space="{gap}"'
+    geometry = Schema.column_geometry(columns, text_twips / 20)
+    given = columns.get("widths")
+    if not isinstance(given, list) or len(given) != count:
+        return opened + "/>", Schema.column_text_twips(columns, text_twips)
+    widths = [tw(w) for w in geometry["widths"]]
+    gaps = [tw(g) for g in geometry["spaces"]]
+    total = sum(widths) + sum(gaps)
+    if total > text_twips and total > 0:
+        # Unvalidated widths: scaled down to the page they are on.
+        factor = text_twips / total
+        widths = [max(1, math.floor(w * factor)) for w in widths]
+        gaps = [math.floor(g * factor) for g in gaps]
+    xml = opened + ' w:equalWidth="0">'
+    for i, w in enumerate(widths):
+        xml += f'<w:col w:w="{w}"' + (f' w:space="{gaps[i]}"' if i < len(gaps) else "") + "/>"
+    return xml + "</w:cols>", max(1, min(widths))
 
 
 def page_geometry(page: Any) -> dict[str, Any]:
@@ -803,11 +838,16 @@ class DocxWriter:
         # The title lives in docProps/core.xml (dc:title) -- the cross-language
         # slot -- not in a body paragraph.
         geometry: list[dict[str, Any]] = []
+        columns: list[str] = []
         bodies: list[str] = []
         for stretch in stretches:
             page = page_geometry(stretch["doc"].get("page"))
             geometry.append(page)
-            self._content_width = page["w"] - page["left"] - page["right"]
+            # In columns, a block is laid out against the narrowest column it may land in.
+            cols, self._content_width = _columns_xml(
+                _page_spec(stretch).get("columns"), page["w"] - page["left"] - page["right"]
+            )
+            columns.append(cols)
             bodies.append(self._render_blocks(list(stretch["blocks"].values())))
 
         # Header/footer references come FIRST in w:sectPr (before w:pgSz). Every
@@ -840,6 +880,8 @@ class DocxWriter:
             sect_pr = (
                 "<w:sectPr>"
                 + references
+                # CT_SectPr: w:type follows the references.
+                + ('<w:type w:val="continuous"/>' if k > 0 and _page_spec(stretch).get("start") == "continuous" else "")
                 + f'<w:pgSz w:w="{page["w"]}" w:h="{page["h"]}"{orient}/>'
                 f'<w:pgMar w:top="{page["top"]}" w:right="{page["right"]}" '
                 f'w:bottom="{page["bottom"]}" w:left="{page["left"]}" '
@@ -847,6 +889,7 @@ class DocxWriter:
                 # CT_SectPr is a sequence: pgBorders follows pgMar (and paperSrc),
                 # and titlePg comes after both.
                 + _page_borders_xml(stretch["doc"], page)
+                + columns[k]
                 + ("<w:titlePg/>" if title_pg[k] else "")
                 + "</w:sectPr>"
             )
@@ -883,8 +926,7 @@ class DocxWriter:
     def _stretch_bands(self, stretch: dict[str, Any], k: int) -> dict[str, dict[str, str]]:
         """One stretch's own header and footer parts, kind -> reference type -> rId, in
         slot order, header before footer. PHP `stretchBands()`."""
-        page_spec = stretch["doc"].get("page")
-        page_spec = page_spec if isinstance(page_spec, dict) else {}
+        page_spec = _page_spec(stretch)
         own: dict[str, dict[str, str]] = {}
         for kind in ("header", "footer"):
             for slot_type, n in _SLOT_NUMBERS.items():
@@ -1210,6 +1252,8 @@ class DocxWriter:
                 xml += self._render_chart(block)
             elif block_type == "pageBreak":
                 xml += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
+            elif block_type == "columnBreak":
+                xml += '<w:p><w:r><w:br w:type="column"/></w:r></w:p>'
             elif block_type == "hr":
                 xml += (
                     "<w:p><w:pPr><w:pBdr>"
@@ -1896,6 +1940,12 @@ def _run_body(text: str, tag: str = "t") -> str:
         if part != "":
             body += f'<w:{tag} xml:space="preserve">' + xml_text(part) + f"</w:{tag}>"
     return body or f'<w:{tag} xml:space="preserve"></w:{tag}>'
+
+
+def _page_spec(stretch: dict[str, Any]) -> dict[str, Any]:
+    """The page object a stretch sees, or an empty one."""
+    page = stretch["doc"].get("page")
+    return page if isinstance(page, dict) else {}
 
 
 def _nn(value: Any, default: Any) -> Any:
