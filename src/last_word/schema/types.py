@@ -18,6 +18,22 @@ from typing import Any, Literal, NotRequired, TypedDict
 Alignment = Literal["left", "center", "right", "justify"]
 
 
+class RevisionEntry(TypedDict):
+    """One tracked change. Runs with the same `id` are one change; `name` ties a move's
+    two ends; `from` (a format change) is the formatting before it."""
+
+    id: str
+    author: str
+    date: NotRequired[str]
+    name: NotRequired[str]
+
+
+#: `insert`, `delete`, `moveFrom`, `moveTo` and `format` on a run; `insert`, `delete` and
+#: `format` on a paragraph or heading; `insert` and `delete` on a list item. A `format`
+#: entry also holds `from`, which is a Python keyword and so not a field above.
+Revision = dict[str, RevisionEntry]
+
+
 class Run(TypedDict, total=False):
     """An inline span. Only `text` is required."""
 
@@ -35,6 +51,7 @@ class Run(TypedDict, total=False):
     footnote: Footnote
     #: Ids of the document's `comments` this run is in the range of.
     comments: list[str]
+    revision: Revision
 
 
 class Footnote(TypedDict):
@@ -46,6 +63,7 @@ class Footnote(TypedDict):
 class ListItem(TypedDict, total=False):
     runs: list[Run]
     children: list[ListItem]
+    revision: Revision
 
 
 class TableCell(TypedDict, total=False):
@@ -61,12 +79,14 @@ class HeadingBlock(TypedDict, total=False):
     type: Literal["heading"]
     level: int
     runs: list[Run]
+    revision: Revision
 
 
 class ParagraphBlock(TypedDict, total=False):
     type: Literal["paragraph"]
     runs: list[Run]
     align: Alignment
+    revision: Revision
 
 
 class ListBlock(TypedDict, total=False):
@@ -187,16 +207,27 @@ class UnrepresentedNote(TypedDict):
     count: int
 
 
+class TrackedChanges(TypedDict):
+    """How many tracked changes `read()` found in a .docx, by kind. A move counts once."""
+
+    present: bool
+    insertions: int
+    deletions: int
+    moves: int
+    formatChanges: int
+
+
 class Doc(TypedDict, total=False):
     """`{title?, meta?, page?, blocks}` -- the whole document model. `page`
     (size, margins, the six bands) is left untyped here; see `json_schema()`.
-    `unrepresented` is set by `read()` only and ignored on write."""
+    `unrepresented` and `trackedChanges` are set by `read()` only and ignored on write."""
 
     title: str
     meta: Meta
     blocks: list[Block]
     comments: list[Comment]
     unrepresented: list[UnrepresentedNote]
+    trackedChanges: TrackedChanges
 
 
 class ValidationError(TypedDict):

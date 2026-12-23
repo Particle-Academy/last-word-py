@@ -73,6 +73,11 @@ A `Run` is an inline span: `{"text", "bold"?, "italic"?, "underline"?,
 ([AGENTS.md](AGENTS.md#bookmarks-internal-links-fields-and-a-table-of-contents)).
 `"comments": ["c1"]` puts the run in the range of a review comment from the document's own `comments` list
 ([AGENTS.md](AGENTS.md#review-comments)).
+
+A Word file's tracked changes are accepted as it reads, and `trackedChanges` counts them.
+`read(raw, preserve_tracked_changes=True)` keeps them as `revision` on runs and paragraphs, written back
+as tracked changes; `read(raw, refuse_tracked_changes=True)` raises `TrackedChangesRefused` instead
+([AGENTS.md](AGENTS.md#tracked-changes-reading)).
 A footnote is a run too: `{"text": "", "footnote": {"blocks": […]}}` (see
 Footnotes below).
 

@@ -249,13 +249,8 @@ def test_the_loader_enforces_the_repositorys_own_invariants(tmp_path) -> None:
 # ways: a new failure fails, and a row listed here that starts passing fails
 # too, so the list cannot rot into a permanent excuse.
 _SHAPES_GAP = "no shape block or anchor in this port yet (PHP 0.22.0)"
-_REVISION_GAP = "no revision in this port yet (PHP 0.22.0)"
 DOC_MODEL_KNOWN_GAPS: dict[str, str] = {
     "0005-block-types": "no shape in this port yet (PHP 0.22.0)",
-    "0006-run": "no revision in this port yet (PHP 0.22.0)",
-    "0007-paragraph": _REVISION_GAP,
-    "0008-heading": _REVISION_GAP,
-    "0009-list-item": _REVISION_GAP,
     **dict.fromkeys(
         (
             "0017-shape",

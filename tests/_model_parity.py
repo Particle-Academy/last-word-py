@@ -110,7 +110,8 @@ def file_problems(files: dict[str, bytes], read_options: dict[str, Any] | None =
             ours: Any = last_word.read(raw, **python_options)
         except Exception as error:  # noqa: BLE001 - compared below, message and all
             ours = {"message": str(error)}
-            theirs = {"message": theirs.get("message")}
+            # The options are named as each language names them.
+            theirs = {"message": str(theirs.get("message")).replace("refuseTrackedChanges", "refuse_tracked_changes")}
         if _text(ours) != _text(theirs):
             out.append(f"{name}: read differs{_first_difference(_text(ours), _text(theirs))}")
         elif "blocks" in ours and last_word.validate(ours):

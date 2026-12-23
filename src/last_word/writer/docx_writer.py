@@ -61,7 +61,7 @@ import os
 import re
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, NamedTuple
 
 from ..helpers import chart as chart_model
 from ..helpers import image_size
@@ -76,7 +76,7 @@ from ..helpers.php import (
     php_trim,
     php_truthy,
 )
-from ..schema import run_walk
+from ..schema import revisions, run_walk
 from ..schema.schema import Schema
 from . import chart_part, comments_part
 from ..helpers.xml import attr as xml_attr
@@ -386,8 +386,8 @@ def split_columns(total: int, count: int, weights: list[float] | None = None) ->
     return out
 
 
-def _p_pr_xml(block: Any, style: str | None = None, num_pr: str = "") -> str:
-    """Paragraph properties, in CT_PPr order.
+def _p_pr_inner(block: Any, style: str | None = None, num_pr: str = "") -> str:
+    """Paragraph properties, in CT_PPr order, without the wrapper.
 
     pStyle, keepNext, numPr, pBdr, shd, spacing, ind, jc, outlineLvl.
     """
@@ -433,7 +433,58 @@ def _p_pr_xml(block: Any, style: str | None = None, num_pr: str = "") -> str:
         if jc is not None:
             inner += f'<w:jc w:val="{jc}"/>'
 
-    return "" if inner == "" else f"<w:pPr>{inner}</w:pPr>"
+    return inner
+
+
+_REVISION_TAGS = {"insert": "ins", "delete": "del", "moveFrom": "moveFrom", "moveTo": "moveTo"}
+
+
+class _RunRevision(NamedTuple):
+    """A run's arrival (insert or moveTo) and departure (delete or moveFrom), or None."""
+
+    arrival_kind: str | None
+    arrival: dict[str, Any] | None
+    departure_kind: str | None
+    departure: dict[str, Any] | None
+
+    @property
+    def outer(self) -> tuple[str | None, dict[str, Any] | None]:
+        """The element Word puts outermost."""
+        return (self.arrival_kind, self.arrival) if self.arrival is not None else (self.departure_kind, self.departure)
+
+
+def _revision_of(run: dict[str, Any]) -> _RunRevision:
+    rev = run.get("revision")
+
+    def pick(*kinds: str) -> tuple[str | None, dict[str, Any] | None]:
+        for kind in kinds:
+            if isinstance(rev, dict) and isinstance(rev.get(kind), dict):
+                return kind, rev[kind]
+        return None, None
+
+    return _RunRevision(*pick("insert", "moveTo"), *pick("delete", "moveFrom"))
+
+
+def _link_of(run: dict[str, Any]) -> str | None:
+    link = run.get("link")
+    return link if isinstance(link, str) and link != "" and "footnote" not in run else None
+
+
+def _span(runs: list[dict[str, Any]], i: int, continues: Callable[[dict[str, Any]], bool]) -> int:
+    """Where a span that starts at `i` ends (exclusive): every run `continues` accepts, and
+    the comment markers between them, never a marker at its end."""
+    end = i
+    for j in range(i, len(runs)):
+        if comments_part.RAW in runs[j]:
+            continue
+        if not continues(runs[j]):
+            break
+        end = j + 1
+    return end
+
+
+def _move_key(kind: str | None, entry: dict[str, Any]) -> tuple[str, str] | None:
+    return (kind, entry["name"]) if kind in ("moveFrom", "moveTo") and isinstance(entry.get("name"), str) else None
 
 
 def _layout_rows(rows: list[dict[str, Any]]) -> tuple[list[list[dict[str, Any]]], int]:
@@ -565,6 +616,10 @@ class DocxWriter:
         # Whether this document needs word/settings.xml.
         self._has_settings = False
         self._comments = comments_part.CommentsPart({})
+        # The last tracked change's `w:id`, and each move's run count, runs written so far
+        # and range id, by (kind, name).
+        self._revision_id = 0
+        self._move_ranges: dict[tuple[str, str], dict[str, int]] = {}
         # The last `w:bookmarkStart` id used: unique across the body, a toc's included.
         self._bookmark_id = 0
         # The body's bookmarks, lower-cased name -> name: an internal link is matched
@@ -609,6 +664,7 @@ class DocxWriter:
         self._in_band = False
         self._band_rels = {}
         self._comments = comments_part.CommentsPart(doc)
+        self._start_revisions(doc)
         self._bookmark_id = 0
         self._bookmark_names = {}
         for run, _, where in run_walk.all_runs(doc):
@@ -1334,7 +1390,7 @@ class DocxWriter:
             name = f"_Toc{len(self._toc_headings) + 1}"
             self._toc_headings.append((level, text, name))
             runs = self._bookmarked(name, runs)
-        return "<w:p>" + _p_pr_xml(block, f"Heading{level}") + runs + "</w:p>"
+        return "<w:p>" + self._p_pr_xml(block, f"Heading{level}") + runs + "</w:p>"
 
     def _bookmarked(self, name: str, xml: str) -> str:
         self._bookmark_id += 1
@@ -1376,7 +1432,7 @@ class DocxWriter:
     def _render_paragraph(self, block: dict[str, Any], style_override: str | None = None) -> str:
         return (
             "<w:p>"
-            + _p_pr_xml(block, style_override)
+            + self._p_pr_xml(block, style_override)
             + self._render_runs(block.get("runs") or [])
             + "</w:p>"
         )
@@ -1401,7 +1457,8 @@ class DocxWriter:
             xml += (
                 '<w:p><w:pPr><w:pStyle w:val="ListParagraph"/>'
                 f'<w:numPr><w:ilvl w:val="{lvl}"/><w:numId w:val="{num_id}"/></w:numPr>'
-                "</w:pPr>"
+                + self._mark_revision_xml(item)
+                + "</w:pPr>"
                 + self._render_runs(item.get("runs") or [])
                 + "</w:p>"
             )
@@ -1757,14 +1814,15 @@ class DocxWriter:
 
     # ─── Runs ────────────────────────────────────────────────────────────
 
-    def _render_runs(self, runs: Any) -> str:
+    def _render_runs(self, runs: Any, marked: bool = False) -> str:
+        """Runs as XML. `marked`: the comments' range markers are already placed."""
         xml = ""
-        run_list = list(_iter_list(runs))
-        if not self._in_band and not self._in_footnote:
+        run_list = [run for run in _iter_list(runs) if isinstance(run, dict)]
+        if not marked and not self._in_band and not self._in_footnote:
             run_list = self._comments.marks(run_list)  # range markers, body only
+        if not self._in_band and any(isinstance(run.get("revision"), dict) for run in run_list):
+            return self._render_revised_runs(run_list)
         for run in run_list:
-            if not isinstance(run, dict):
-                continue
             if comments_part.RAW in run:
                 xml += run[comments_part.RAW]
                 continue
@@ -1778,34 +1836,205 @@ class DocxWriter:
                     xml += self._render_runs([plain])
                 xml += self._render_footnote_run(run)
                 continue
-            link = run.get("link")
-            run_xml = self._render_run(run)
-            if isinstance(link, str) and link.startswith("#") and Schema.is_bookmark_name(link[1:]):
-                # An internal link: an anchor, no relationship. Validation has checked
-                # the bookmark exists.
-                anchor = self._bookmark_names.get(link[1:].lower(), link[1:])
-                run_xml = f'<w:hyperlink w:anchor="{xml_attr(anchor)}" w:history="1">{run_xml}</w:hyperlink>'
-            elif isinstance(link, str) and link != "":
-                # RULING PENDING: documents.md §1.2 rules for Node's de-duplicated
-                # hyperlink rels -- two runs linking the same URL should share one
-                # rId. The shipped PHP engine allocates a fresh rel per
-                # occurrence and this port follows it; both are valid OOXML.
-                self._rel_counter += 1
-                rid = f"rId{self._rel_counter}"
-                self._rels[rid] = {"type": "hyperlink", "target": link}
-                run_xml = f'<w:hyperlink r:id="{rid}">{run_xml}</w:hyperlink>'
-            # A bookmark spans its run, link and all; an empty run makes it a point.
-            # Body only: validation refuses one in a header, a footer or a footnote.
-            name = run.get("bookmark")
-            if Schema.is_bookmark_name(name) and not self._in_band and not self._in_footnote:
-                run_xml = self._bookmarked(name, run_xml)
-            xml += run_xml
+            xml += self._render_one_run(run, _link_of(run), False)
         return xml
 
-    def _render_run(self, run: dict[str, Any]) -> str:
+    def _render_one_run(self, run: dict[str, Any], link: str | None, deleted: bool) -> str:
+        """One run with no revision element around it: a comment's marker, a footnote mark,
+        or a run with its bookmark, in a hyperlink when `link` names one."""
+        if comments_part.RAW in run:
+            return run[comments_part.RAW]
+        if "footnote" in run:
+            return self._render_footnote_run(run)
+        xml = self._linked(link, self._render_run(run, deleted))
+        # A bookmark spans its run, link and all; an empty run makes it a point.
+        # Body only: validation refuses one in a header, a footer or a footnote.
+        name = run.get("bookmark")
+        if Schema.is_bookmark_name(name) and not self._in_band and not self._in_footnote:
+            xml = self._bookmarked(name, xml)
+        return xml
+
+    def _linked(self, link: str | None, xml: str) -> str:
+        """A hyperlink around `xml`: an anchor for an internal link (`#name`), a relationship
+        for any other."""
+        if link is None:
+            return xml
+        if link.startswith("#") and Schema.is_bookmark_name(link[1:]):
+            # Validation has checked the bookmark exists.
+            anchor = self._bookmark_names.get(link[1:].lower(), link[1:])
+            return f'<w:hyperlink w:anchor="{xml_attr(anchor)}" w:history="1">{xml}</w:hyperlink>'
+        # RULING PENDING: documents.md §1.2 rules for Node's de-duplicated
+        # hyperlink rels -- two runs linking the same URL should share one
+        # rId. The shipped PHP engine allocates a fresh rel per
+        # occurrence and this port follows it; both are valid OOXML.
+        self._rel_counter += 1
+        rid = f"rId{self._rel_counter}"
+        self._rels[rid] = {"type": "hyperlink", "target": link}
+        return f'<w:hyperlink r:id="{rid}">{xml}</w:hyperlink>'
+
+    # ─── Tracked changes ─────────────────────────────────────────────────
+    #
+    # A run's `revision` becomes the element Word wraps it in: w:ins and w:moveTo
+    # outermost, a w:del or w:moveFrom inside them (a deletion inside an insertion), a
+    # hyperlink outside both. Runs sharing an id are one element; a move's runs, in each
+    # direction, sit inside one range. The model's ids only group runs: every w:id is
+    # numbered from 1 in the order written, so the bytes never depend on the ids chosen.
+
+    def _start_revisions(self, doc: dict[str, Any]) -> None:
+        self._revision_id = 0
+        self._move_ranges = {}
+
+        def count(run: dict[str, Any], path: str, where: str, *_: Any) -> dict[str, Any]:
+            rev = run.get("revision")
+            for kind in ("moveFrom", "moveTo"):
+                entry = rev.get(kind) if isinstance(rev, dict) else None
+                key = _move_key(kind, entry) if isinstance(entry, dict) else None
+                if where == "body" and key is not None:
+                    self._move_ranges.setdefault(key, {"total": 0, "seen": 0, "id": 0})["total"] += 1
+            return run
+
+        revisions.map_doc(doc, None, count)
+
+    def _revision_attrs(self, entry: dict[str, Any]) -> str:
+        """The next id, the author, and a date only when the model has one."""
+        self._revision_id += 1
+        attrs = f' w:id="{self._revision_id}" w:author="{xml_attr(php_str(_nn(entry.get("author"), "")))}"'
+        if isinstance(entry.get("date"), str) and entry["date"] != "":
+            attrs += f' w:date="{xml_attr(entry["date"])}"'
+        return attrs
+
+    def _render_revised_runs(self, runs: list[dict[str, Any]]) -> str:
+        """Runs, some carrying a revision, grouped into the elements Word wraps them in. A
+        comment's range markers are transparent: inside one revision they stay inside it,
+        so a comment on part of an insertion does not split the insertion in two."""
+        xml: list[str] = []
+        i = 0
+        while i < len(runs):
+            run = runs[i]
+            rev = _revision_of(run)
+            kind, outer = rev.outer
+            if comments_part.RAW in run or kind is None or outer is None:
+                # No revision element: a formatting change only, or nothing at all.
+                revised = isinstance(run.get("revision"), dict)
+                xml.append(self._render_one_run(run, _link_of(run), False) if revised else self._render_runs([run], True))
+                i += 1
+                continue
+            link = _link_of(run)
+            arrives = rev.arrival is not None
+
+            def continues(
+                other: dict[str, Any], kind: str = kind, outer: dict[str, Any] = outer, link: str | None = link, arrives: bool = arrives
+            ) -> bool:
+                theirs = _revision_of(other)
+                other_kind, entry = theirs.outer
+                return (
+                    (theirs.arrival is not None) == arrives
+                    and other_kind == kind
+                    and entry is not None
+                    and entry.get("id") == outer.get("id")
+                    and _link_of(other) == link
+                )
+
+            end = max(i + 1, _span(runs, i, continues))
+            group = runs[i:end]
+            i = end
+
+            start = self._move_range_start(kind, outer)
+            tag = _REVISION_TAGS[kind]
+            body = f"<w:{tag}{self._revision_attrs(outer)}>"
+            body += self._departures(group) if arrives else "".join(self._render_one_run(g, None, True) for g in group)
+            body += f"</w:{tag}>"
+            written = sum(1 for g in group if comments_part.RAW not in g)
+            xml.append(start + self._linked(link, body) + self._move_range_end(kind, outer, written))
+        return "".join(xml)
+
+    def _departures(self, group: list[dict[str, Any]]) -> str:
+        """The runs of one insertion (or moved-here passage), its deleted ones in their own elements."""
+        xml = ""
+        k = 0
+        while k < len(group):
+            rev = _revision_of(group[k])
+            kind, entry = rev.departure_kind, rev.departure
+            if kind is None or entry is None or comments_part.RAW in group[k]:
+                xml += self._render_one_run(group[k], None, False)
+                k += 1
+                continue
+
+            def same(other: dict[str, Any], kind: str = kind, entry: dict[str, Any] = entry) -> bool:
+                theirs = _revision_of(other)
+                return theirs.departure is not None and theirs.departure_kind == kind and theirs.departure.get("id") == entry.get("id")
+
+            stop = max(k + 1, _span(group, k, same))
+            tag = _REVISION_TAGS[kind]
+            xml += f"<w:{tag}{self._revision_attrs(entry)}>"
+            xml += "".join(self._render_one_run(run, None, True) for run in group[k:stop])
+            xml += f"</w:{tag}>"
+            k = stop
+        return xml
+
+    def _move_range_start(self, kind: str, entry: dict[str, Any]) -> str:
+        key = _move_key(kind, entry)
+        moved = self._move_ranges.get(key) if key is not None and not self._in_footnote else None
+        if moved is None or moved["seen"] > 0:
+            return ""
+        attrs = self._revision_attrs(entry)
+        moved["id"] = self._revision_id
+        return f'<w:{kind}RangeStart{attrs} w:name="{xml_attr(entry["name"])}"/>'
+
+    def _move_range_end(self, kind: str, entry: dict[str, Any], runs: int) -> str:
+        key = _move_key(kind, entry)
+        moved = self._move_ranges.get(key) if key is not None and not self._in_footnote else None
+        if moved is None:
+            return ""
+        moved["seen"] += runs
+        return f'<w:{kind}RangeEnd w:id="{moved["id"]}"/>' if moved["seen"] >= moved["total"] else ""
+
+    def _p_pr_xml(self, block: dict[str, Any], style: str | None = None) -> str:
+        """A paragraph's pPr with its tracked changes: the mark's insertion or deletion in
+        the mark's rPr, then a w:pPrChange holding the properties it had before, with the
+        style unchanged."""
+        inner = _p_pr_inner(block, style)
+        rev = block.get("revision")
+        if not self._in_band and isinstance(rev, dict):
+            inner += self._mark_revision_xml(block)
+            if isinstance(rev.get("format"), dict):
+                before = rev["format"].get("from")
+                before = before if isinstance(before, dict) else {}
+                old = _p_pr_inner({k: v for k, v in before.items() if k in revisions.PARAGRAPH_FORMAT_KEYS}, style)
+                attrs = self._revision_attrs(rev["format"])
+                inner += f"<w:pPrChange{attrs}>" + (f"<w:pPr>{old}</w:pPr>" if old != "" else "<w:pPr/>") + "</w:pPrChange>"
+        return "" if inner == "" else f"<w:pPr>{inner}</w:pPr>"
+
+    def _mark_revision_xml(self, owner: dict[str, Any]) -> str:
+        """The paragraph mark's rPr when its insertion or deletion is tracked, else ""."""
+        rev = owner.get("revision")
+        if self._in_band or not isinstance(rev, dict):
+            return ""
+        mark = "".join(
+            f"<w:{_REVISION_TAGS[kind]}{self._revision_attrs(rev[kind])}/>"
+            for kind in ("insert", "delete")
+            if isinstance(rev.get(kind), dict)
+        )
+        return "" if mark == "" else f"<w:rPr>{mark}</w:rPr>"
+
+    def _render_run(self, run: dict[str, Any], deleted: bool = False) -> str:
+        """`deleted`: inside a w:del or w:moveFrom, where the text is w:delText."""
         r_pr = self._r_pr_inner(run)
+        rev = run.get("revision")
+        change = rev.get("format") if isinstance(rev, dict) and not self._in_band else None
+        if isinstance(change, dict):
+            # A tracked formatting change: the properties the run had before, last in its rPr.
+            before = change.get("from")
+            old = {k: v for k, v in before.items() if k in revisions.RUN_FORMAT_KEYS} if isinstance(before, dict) else {}
+            if run.get("link") is not None:
+                old["link"] = run["link"]  # the link's own style is not part of the change
+            old_pr = self._r_pr_inner(old)
+            attrs = self._revision_attrs(change)
+            r_pr += f"<w:rPrChange{attrs}>" + (f"<w:rPr>{old_pr}</w:rPr>" if old_pr != "" else "<w:rPr/>") + "</w:rPrChange>"
         text = php_str(run.get("text", ""))
         open_run = "<w:r>" + (f"<w:rPr>{r_pr}</w:rPr>" if r_pr != "" else "")
+        if deleted:
+            return open_run + _run_body(text, "delText") + "</w:r>"
 
         # A run's `field`: one allow-listed token as a live field, its text the cached
         # result. Only a token reaches here, so the instruction is always one of ours.
@@ -2090,11 +2319,15 @@ def _toc_levels_of(block: dict[str, Any]) -> int:
 
 
 def _plain_run_text(runs: Any) -> str:
-    """Runs as plain text: what a toc entry shows for a heading. A footnote mark is nothing."""
+    """Runs as plain text: what a toc entry shows for a heading. A footnote mark is nothing,
+    and a deleted or moved-away run is not in the heading Word lists."""
     text = "".join(
         run["text"]
         for run in _iter_list(runs)
-        if isinstance(run, dict) and "footnote" not in run and isinstance(run.get("text"), str)
+        if isinstance(run, dict)
+        and "footnote" not in run
+        and isinstance(run.get("text"), str)
+        and _revision_of(run).departure is None
     )
     return text.replace("\r\n", " ").replace("\n", " ").replace("\t", " ")
 

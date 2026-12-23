@@ -49,7 +49,13 @@ from .agent import (
     version,
     write,
 )
-from .exceptions import ArchiveRefused, OfficeTemplateRefused, SchemaException, UnsupportedFormatException
+from .exceptions import (
+    ArchiveRefused,
+    OfficeTemplateRefused,
+    SchemaException,
+    TrackedChangesRefused,
+    UnsupportedFormatException,
+)
 from .markdown.from_markdown import FromMarkdown
 from .markdown.to_markdown import ToMarkdown
 from .ops import DocDiff, DocOpSchema, DocReducer
@@ -96,6 +102,7 @@ __all__ = [
     "FromMarkdown",
     "OdtReader",
     "OfficeTemplateRefused",
+    "TrackedChangesRefused",
     "Repairer",
     "RtfReader",
     "Schema",

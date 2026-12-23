@@ -52,6 +52,31 @@ class ArchiveRefused(RuntimeError):
         self.reason = reason
 
 
+class TrackedChangesRefused(RuntimeError):
+    """A .docx read with `refuse_tracked_changes` holds revision markup.
+
+    A plain `read()` accepts revisions, and writing that result back erases the pending
+    changes; a caller that must not do that asks for this refusal instead. Branch on
+    `reason` (always `tracked_changes_present`) and the counts: `insertions`,
+    `deletions`, `moves`, `format_changes`. The message never holds document text.
+    Mirrors PHP `LastWord\\Exceptions\\TrackedChangesRefused`.
+    """
+
+    def __init__(self, insertions: int, deletions: int, moves: int, format_changes: int) -> None:
+        self.reason = "tracked_changes_present"
+        self.insertions = insertions
+        self.deletions = deletions
+        self.moves = moves
+        self.format_changes = format_changes
+        counts = ((insertions, "insertion"), (deletions, "deletion"), (moves, "move"), (format_changes, "formatting change"))
+        super().__init__(
+            "Document has tracked changes ("
+            + ", ".join(f"{n} {word}{'' if n == 1 else 's'}" for n, word in counts)
+            + "); refused because refuse_tracked_changes is set. Reading would accept them "
+            "and writing the result back would erase them."
+        )
+
+
 _TEMPLATE_MESSAGES = {
     "macro_enabled": "Macro-enabled templates (.dotm) are refused: re-save it as a .dotx in Word.",
     "family_mismatch": "This package declares a template of a different kind than its contents.",

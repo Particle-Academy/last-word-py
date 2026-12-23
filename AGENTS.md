@@ -202,6 +202,134 @@ doc = {
   `date`, so `to_bytes()` stays deterministic.
 - **Markdown does not carry comments**, and the .doc, .odt and .rtf readers read none.
 
+## Tracked changes (reading)
+
+**Read-then-write flattens revisions unless you check this signal.** The reader
+ACCEPTS every tracked change in a .docx as it reads: an insertion's text is kept,
+a deletion's text is dropped, a move lands at its destination, and a formatting
+change keeps the new formatting. A paragraph whose mark is deleted joins the
+paragraph after it, as Word's Accept All joins them. Writing the
+result back erases a person's pending tracked changes for good.
+
+The read result says when that happened, beside `meta` and `unrepresented`:
+
+```python
+doc = last_word.read(docx)
+# doc["trackedChanges"] == {"present": True, "insertions": 3, "deletions": 1, "moves": 1, "formatChanges": 2}
+if "trackedChanges" in doc:
+    ...  # stop, or ask the person to accept or reject them in Word first
+```
+
+- `trackedChanges` is **absent** when the file holds no revisions, so a clean
+  document reads exactly as before. Counts cover every `word/*.xml` part
+  (body, headers, footers, footnotes, comments). `insertions` counts `w:ins` and
+  `w:cellIns` (a paragraph mark or table row counts too), `deletions` `w:del` and
+  `w:cellDel`, `moves` moved passages, `formatChanges` `w:rPrChange`,
+  `w:pPrChange`, the section, table, row, cell and numbering changes, and
+  `w:cellMerge`. Counts only, never document text.
+- **To fail instead of flattening**, pass `refuse_tracked_changes=True` to
+  `read()` or `from_bytes()`. A .docx with any revision then raises
+  `last_word.TrackedChangesRefused`: `reason` is
+  `tracked_changes_present`, and `insertions`, `deletions`, `moves` and
+  `format_changes` hold the counts (the message names them too). A clean file
+  reads normally. A non-boolean value raises `ValueError`.
+- **The default is unchanged:** without the option, revisions are still accepted.
+  To keep them instead, see *Tracked changes (writing and keeping)* below.
+- **.docx and .dotx only.** The .doc, .odt and .rtf readers do not detect
+  revisions, so neither the field nor the option says anything about them.
+
+## Tracked changes (writing and keeping)
+
+**To keep a person's tracked changes through read-edit-write, read with
+`preserve_tracked_changes=True`.** The revisions then come back in the model, and
+writing it produces them again:
+
+```python
+kept = last_word.read(docx, preserve_tracked_changes=True)
+doc = {
+    "blocks": [
+        {"type": "paragraph", "runs": [
+            {"text": "The fee is "},
+            {"text": "ten", "revision": {"delete": {"id": "r1", "author": "Ann Editor", "date": "2026-11-20T10:00:00Z"}}},
+            {"text": "twelve", "revision": {"insert": {"id": "r2", "author": "Ann Editor"}}},
+            {"text": " pounds", "bold": True, "revision": {"format": {"id": "r3", "author": "Bo", "from": {}}}},
+        ]},
+        {"type": "paragraph", "runs": [{"text": "A new clause."}], "revision": {"insert": {"id": "r4", "author": "Ann Editor"}}},
+    ],
+}
+```
+
+- **A run's `revision`:** `insert` (typed with tracking on), `delete` (deleted;
+  the text stays in the run), `moveFrom` / `moveTo` (moved away from here / to
+  here, with a `name` that is the same on both ends, and the same text: a
+  pair whose texts differ is refused, `revision_move_mismatch`), `format` (formatting
+  changed; `from` is the run's formatting before, as run keys, `{}` for none).
+  `insert` with `delete` is a deletion inside an insertion. Refused together:
+  `insert` + `moveTo`, `delete` + `moveFrom`, `moveFrom` + anything but `format`.
+- **A paragraph's or heading's `revision`:** `insert` / `delete` are its
+  paragraph MARK (a new paragraph; one joined to the next when accepted), and
+  `format` is a paragraph-properties change, `from` holding the properties
+  before. The style is kept as it is. A list item takes `insert` / `delete`.
+- **Entry fields:** `id` (ASCII, `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`), `author`
+  (required), `date` (ISO 8601 date-time), and `name` on a move (same pattern).
+  Runs that carry the same id are ONE revision: consecutive runs of one paragraph
+  with the same link (a deletion inside an insertion also keeps one insertion).
+  A move's runs, each direction, are consecutive in reading order and may cross
+  paragraphs. Anything else is refused (`revision_range_broken`); give the run
+  its own id.
+- **Where:** body text, table cells, quotes and footnotes. A move is body text
+  only (`revision_move_outside_body`). Headers and footers carry none
+  (`revision_in_band`): on read they come back as the default read gives them,
+  with the count in `unrepresented` at `/page`.
+- **`author` is a label, not an identity.** Nothing here trusts it. It is still
+  refused when it holds control characters, bidi controls, zero-width
+  characters, line or paragraph separators, or a space of any kind at either end.
+  `validate_and_repair()` strips those, drops a bad date and gives a missing id
+  one; it never drops a revision (dropping a `delete` would make deleted text
+  live), so anything else stays an error.
+- **Caps:** 10,000 per document, 255 characters per author.
+- **Errors carry a `code`:** `revision_invalid`, `revision_id_invalid`,
+  `revision_id_duplicate`, `revision_author_invalid`, `revision_date_invalid`,
+  `revision_name_invalid`, `revision_from_invalid`,
+  `revision_combination_invalid`, `revision_text_empty`, `revision_range_broken`,
+  `revision_move_unpaired`, `revision_move_mismatch`, `revision_move_outside_body`, `revision_in_band`,
+  `revision_count_exceeded`.
+- **Reading:** ids come back as `r1`, `r2` ... in reading order (a paragraph's
+  before its runs'; a run's in the order insert, delete, moveFrom, moveTo,
+  format), so a document that uses those ids reads back as it was written and
+  writes the same bytes. A move keeps its file name when it is a valid one. What
+  cannot be kept is never dropped as text: a move without its pair, or whose
+  two texts differ, reads as a deletion and an insertion, an insertion nested in an insertion keeps the outer
+  one, an author with refused characters is cleaned (`Unknown` when nothing is
+  left), a bad date is dropped. Past the cap, and wherever the model has no slot
+  (row, cell, table, section and numbering changes, a paragraph mark's
+  formatting, a revision in a code block or the title), the revision is accepted,
+  as the default read accepts it. A deleted picture or page break is not made
+  live. All of it is counted in `unrepresented` as
+  `{where: "/blocks", kind: "tracked-change", count}`.
+- **Everything that has no notion of revisions sees them accepted:**
+  `to_markdown()` leaves a deleted or moved-away run out; `describe()`
+  says `Tracked changes: N (...)` and counts words of the accepted text.
+  A paragraph, heading or list item whose MARK is deleted joins the one after
+  it (a paragraph, a heading or a list's first item; a list's last item joins
+  a paragraph after the list), and the joined paragraph has the FOLLOWING one's
+  properties, because only its mark survives (that follows the markup; it is
+  unverified: ECMA-376 says the content combines with the following paragraph,
+  not whose properties survive). With nothing to join it stays, or goes when nothing is left of
+  it; a list item with nested items keeps its place. The default read joins
+  them the same way.
+  A renderer that does not know `revision` would draw a deleted run as text:
+  read without `preserve_tracked_changes` for it.
+- **Beside the other run features:** a run with a revision keeps its `bookmark`,
+  an internal `link: "#name"` stays an anchor, an inserted `field` stays a live
+  field, and a review comment on part of a revision does not split it. A
+  `field` cannot be deleted or moved away (`revision_combination_invalid`);
+  read back, a deleted field keeps its shown text as deleted text. A table of
+  contents lists a heading's accepted text.
+- **No timestamp is added.** `w:date` is written only when the model has a
+  `date`, and every `w:id` is numbered from 1 in the order written, so
+  `to_bytes()` stays deterministic.
+
 ## Agent guide
 
 Building a document with an LLM? `last_word.guide()` returns the guide to give

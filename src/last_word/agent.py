@@ -36,7 +36,7 @@ from .reader.doc_reader import DocReader
 from .reader.docx_reader import DocxReader
 from .reader.odt_reader import OdtReader
 from .reader.rtf_reader import RtfReader
-from .schema import comments, run_walk
+from .schema import comments, revisions, run_walk
 from .schema.repairer import Repairer
 from .schema.schema import Schema
 from .schema.validator import Validator
@@ -150,7 +150,12 @@ def write(doc: dict[str, Any], path: str | os.PathLike[str]) -> dict[str, Any]:
     return DocxWriter().write(doc, path)
 
 
-def read(bytes_or_path: bytes | bytearray | str | os.PathLike[str]) -> dict[str, Any]:
+def read(
+    bytes_or_path: bytes | bytearray | str | os.PathLike[str],
+    *,
+    refuse_tracked_changes: bool = False,
+    preserve_tracked_changes: bool = False,
+) -> dict[str, Any]:
     """Parse a document back into the Doc model.
 
     Takes the raw bytes or, as a convenience, a filesystem path -- the same dual
@@ -160,10 +165,28 @@ def read(bytes_or_path: bytes | bytearray | str | os.PathLike[str]) -> dict[str,
     hyperlinks, nested lists, tables, images and page breaks come through;
     unknown constructs degrade to plain paragraphs.
 
+    Tracked changes in a .docx are ACCEPTED as it reads: an insertion's text is kept, a
+    deletion's dropped, a formatting change keeps the new formatting. The result then
+    carries `trackedChanges`, `{present: True, insertions, deletions, moves,
+    formatChanges}`, absent when the file holds none. Writing such a result back erases
+    the pending changes. `refuse_tracked_changes=True` raises `TrackedChangesRefused`
+    instead; `preserve_tracked_changes=True` keeps them in the model, each run and
+    paragraph carrying its `revision`, which the writer writes back as tracked changes.
+    The two cannot both be true. The other formats' readers do not detect revisions.
+
     Raises `UnsupportedFormatException` (a `ValueError`) for bytes that are none
     of those formats, naming what they are when that is knowable (`xls`, `pptx`,
     ...), and `RuntimeError` for a file in a supported format that is damaged.
     """
+    if not isinstance(refuse_tracked_changes, bool):
+        raise ValueError("The read option refuse_tracked_changes must be a boolean.")
+    if not isinstance(preserve_tracked_changes, bool):
+        raise ValueError("The read option preserve_tracked_changes must be a boolean.")
+    if refuse_tracked_changes and preserve_tracked_changes:
+        raise ValueError(
+            "The read options refuse_tracked_changes and preserve_tracked_changes cannot both be true: "
+            "one refuses revisions, the other keeps them."
+        )
     if isinstance(bytes_or_path, (bytes, bytearray)):
         data = bytes(bytes_or_path)
     elif isinstance(bytes_or_path, (str, os.PathLike)):
@@ -180,7 +203,7 @@ def read(bytes_or_path: bytes | bytearray | str | os.PathLike[str]) -> dict[str,
 
     detected = _format.detect(data)
     if detected == _format.DOCX:
-        return _without_dangling_links(DocxReader().read(data))
+        return _without_dangling_links(DocxReader(refuse_tracked_changes, preserve_tracked_changes).read(data))
     if detected == _format.ODT:
         return _without_dangling_links(OdtReader().read(data))
     if detected == _format.RTF:
@@ -290,9 +313,11 @@ def convert_template(
     return office_template.convert(data, to)
 
 
-def from_bytes(data: bytes | bytearray) -> dict[str, Any]:
+def from_bytes(
+    data: bytes | bytearray, *, refuse_tracked_changes: bool = False, preserve_tracked_changes: bool = False
+) -> dict[str, Any]:
     """Alias of `read()` for symmetry with `to_bytes()`."""
-    return read(data)
+    return read(data, refuse_tracked_changes=refuse_tracked_changes, preserve_tracked_changes=preserve_tracked_changes)
 
 
 def describe(doc: dict[str, Any]) -> str:
@@ -308,7 +333,8 @@ def describe(doc: dict[str, Any]) -> str:
     blocks: list[Any] = raw_blocks if isinstance(raw_blocks, list) else []
 
     counts = _block_counts(blocks)
-    words = _count_words(doc)
+    # Words a reader of the document sees: with every tracked change accepted.
+    words = _count_words({**doc, "blocks": revisions.accepted_blocks(blocks)} if revisions.present(doc) else doc)
 
     lines = [f"Document: {title}"]
     # A document whose page setup changes partway, as fine-print's describe() says it.
@@ -364,6 +390,9 @@ def describe(doc: dict[str, Any]) -> str:
     review = comments.describe(doc)
     if review is not None:
         lines.append(review)
+    tracked = revisions.describe(doc)
+    if tracked is not None:
+        lines.append(tracked)
 
     # What read() flattened, in PHP's words. Section settings get their own line.
     raw_notes = doc.get("unrepresented")

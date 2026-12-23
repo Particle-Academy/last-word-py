@@ -28,6 +28,10 @@ minor.
 
 - **Review comments, with replies and resolved state** (PHP 0.22.0). The document's `comments` list holds `{id, author, initials?, date?, text, replyTo?, done?}`, and a body run's `comments` names the ones it is about; the range is those runs, and a run with `text: ""` is a point. Written as Word writes them (`word/comments.xml`, and `word/commentsExtended.xml` for a reply or a resolved thread) and read back to the same model, from Word's files too. `author` and `initials` may hold no control, bidi or zero-width characters. Limits: 10,000 comments, 32 on one run, 32,768 characters each. Every refusal carries a `code` (`comment_unanchored`, `comment_range_broken`, ...), `validate_and_repair()` fixes what it can without inventing an author, and `describe()` adds a `Comments:` line. The writer never adds a timestamp of its own. A document without comments writes the same bytes. See AGENTS.md "Review comments".
 
+- **Tracked changes in the model, kept through read and write** (PHP 0.22.0). `read(raw, preserve_tracked_changes=True)` returns each run's and paragraph's `revision` (`insert`, `delete`, `moveFrom`, `moveTo`, `format`), and writing it back produces the same Word tracked changes. The same shape authors new ones. `validate()` refuses what Word cannot hold, with a `code` (`revision_range_broken`, `revision_move_unpaired`, ...); `validate_and_repair()` fixes authors, dates and missing ids and never drops a change, because dropping a deletion would make deleted text live. `to_markdown()`, the word count and the default read see every change accepted. `describe()` adds a `Tracked changes:` line. Limit: 10,000 changes. The other formats' readers do not detect them. A document without `revision` writes the same bytes. See AGENTS.md "Tracked changes (writing and keeping)".
+- **`trackedChanges` on what `read()` returns**, `{"present": True, "insertions", "deletions", "moves", "formatChanges"}`, when a .docx holds any; absent otherwise. Writing such a document back erases the pending changes unless it was read with `preserve_tracked_changes=True`.
+- **`read(raw, refuse_tracked_changes=True)`** raises `TrackedChangesRefused` (a `RuntimeError`, with the counts) for a .docx that holds tracked changes. Both options work on `from_bytes()` too, and cannot be combined.
+
 ### Changed
 
 - **`validate()` lists `title` and `meta` errors before `defaultFont`, `defaultSize` and `page` ones**, the order PHP has always used. Only the order of the list changes. **Consumer action:** none, unless you compared the list positionally.
@@ -62,6 +66,9 @@ minor.
 
 - A picture whose base64 leaves its padding off is written, as PHP writes it, instead of
   turning into its alt text.
+
+- **`read()` no longer returns moved text twice.** A tracked move's source (`w:moveFrom`) is dropped, as accepting it does; before, the passage appeared where it left and where it arrived. **To do:** nothing, unless you removed the duplicates yourself.
+- **`read()` joins a paragraph whose mark was deleted to the next one**, as Word's Accept All does, instead of keeping two paragraphs. The joined paragraph has the following one's properties. **To do:** nothing, unless you relied on the paragraph count of a file with tracked deletions.
 
 ### Security
 

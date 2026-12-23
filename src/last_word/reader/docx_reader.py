@@ -53,13 +53,15 @@ import copy
 import posixpath
 import math
 import re
-from typing import Any
+from typing import Any, Callable, Iterator
 from xml.etree import ElementTree as ET
 
 from ..archive import office_template, part_xml
 from ..archive.source_archive import SourceArchive
 from ..helpers.chart import DEFAULT_ASPECT
 from ..helpers.php import is_numeric, php_float, php_int, php_int_round, php_round, php_trim
+from ..exceptions import TrackedChangesRefused
+from ..schema import revisions
 from ..schema.schema import Schema
 from ..writer import template_section
 from ..writer.docx_writer import SDT_TAG_CODE, SDT_TAG_QUOTE, split_columns
@@ -110,7 +112,6 @@ _SKIPPED_INLINE = frozenset(
     {
         "pPr",
         "proofErr",
-        "del",
         "commentRangeStart",
         "commentRangeEnd",
     }
@@ -145,6 +146,51 @@ _BOOKMARK = "\0bookmark"
 
 #: Marks the "\n" run a `w:br w:type="column"` reads as, until its paragraph is split.
 _COLUMN_MARK = "\0columnBreak"
+
+#: The elements that wrap changed runs, and the model kind each one is.
+_REVISION_WRAPPERS = {"ins": "insert", "del": "delete", "moveFrom": "moveFrom", "moveTo": "moveTo"}
+_MOVE_RANGES = frozenset({"moveFromRangeStart", "moveFromRangeEnd", "moveToRangeStart", "moveToRangeEnd"})
+
+#: WordprocessingML elements that are revisions, by the kind they count as. Moves are
+#: counted by passage instead.
+_REVISION_KINDS = {
+    "ins": "insertions",
+    "cellIns": "insertions",
+    "del": "deletions",
+    "cellDel": "deletions",
+    "rPrChange": "formatChanges",
+    "pPrChange": "formatChanges",
+    "sectPrChange": "formatChanges",
+    "tblPrChange": "formatChanges",
+    "tblPrExChange": "formatChanges",
+    "tblGridChange": "formatChanges",
+    "trPrChange": "formatChanges",
+    "tcPrChange": "formatChanges",
+    "numberingChange": "formatChanges",
+    "cellMerge": "formatChanges",
+}
+
+#: Revision markup the model has no slot for: a table's, a row's, a cell's, a section's,
+#: numbering.
+_UNKEPT_REVISIONS = frozenset(
+    {
+        "cellIns",
+        "cellDel",
+        "cellMerge",
+        "tblPrChange",
+        "tblPrExChange",
+        "tblGridChange",
+        "trPrChange",
+        "tcPrChange",
+        "sectPrChange",
+        "numberingChange",
+    }
+)
+
+#: Whether a part can hold revision markup at all: most hold none, and skip the parse.
+_REVISION_MARKUP = re.compile(
+    rb"<(?:[A-Za-z0-9_]+:)?(?:ins|del|cell(?:Ins|Del|Merge)|move(?:From|To)|[A-Za-z]+Change)[ \t\r\n/>]"
+)
 
 #: Page sizes in twips, portrait -- mirrors the writer's table.
 PAGE_SIZES = {
@@ -389,7 +435,12 @@ def _parse_xml(xml: str | bytes) -> ET.Element | None:
 class DocxReader:
     """Mirrors `LastWord\\Reader\\DocxReader`."""
 
-    def __init__(self) -> None:
+    def __init__(self, refuse_tracked_changes: bool = False, preserve_tracked_changes: bool = False) -> None:
+        self._refuse_tracked_changes = refuse_tracked_changes
+        self._preserve_tracked_changes = preserve_tracked_changes
+        # Revision markup found anywhere in the package's word parts, by kind.
+        self._tracked: dict[str, int] = {}
+        self._reset_revisions()
         # rId -> {"target": str, "external": bool}
         self._rels: dict[str, dict[str, Any]] = {}
         # numId -> ordered? (level-0 numFmt is decimal-ish)
@@ -430,12 +481,26 @@ class DocxReader:
         # relationship names: its own `w:footnote` elements (separators and
         # continuation notices are not footnotes).
         self._footnote_nodes: dict[str, ET.Element] = {}
+        self._footnotes_root: ET.Element | None = None
         # The footnotes part's OWN relationships, which resolve its links and images.
         self._footnote_rels: dict[str, dict[str, Any]] = {}
         # A footnote's blocks once read, by id: a footnote referenced twice is read once.
         self._footnote_cache: dict[str, list[dict[str, Any]]] = {}
         # True while a footnote's blocks are read: a reference inside one is ignored.
         self._in_footnote = False
+
+    def _reset_revisions(self) -> None:
+        # The insertion (or moved-here passage) and the deletion (or moved-away one) a run
+        # is being read inside, each `(kind, entry)`, and its own formatting change.
+        self._rev_arrival: tuple[str, dict[str, Any]] | None = None
+        self._rev_departure: tuple[str, dict[str, Any]] | None = None
+        self._run_format: dict[str, Any] | None = None
+        # The move ranges open here, by direction: range id -> move name, innermost last.
+        self._open_moves: dict[str, dict[str, str]] = {"from": {}, "to": {}}
+        # Temporary revision ids, one per element: `revisions.from_read()` renumbers them.
+        self._rev_seq = 0
+        # Revision markup in the body and footnotes not kept as it was.
+        self._rev_unkept = 0
 
     # ─── Public ──────────────────────────────────────────────────────────
 
@@ -450,7 +515,10 @@ class DocxReader:
         self._bookmark_ids = set()
         self._toc_count = 0
         self._toc_scans = 0
+        self._reset_revisions()
         document_xml = self._open_archive(data)
+        if self._refuse_tracked_changes and any(self._tracked.values()):
+            raise TrackedChangesRefused(*self._tracked.values())
 
         root = _parse_xml(document_xml)
         if root is None:
@@ -495,11 +563,16 @@ class DocxReader:
             doc["page"] = page
         doc.update(self._parse_doc_defaults())
 
-        doc["blocks"] = blocks
         # Never document text: locations and counts only, like the exchange report.
         notes = list(self._notes)
         if dropped > 0:
             notes.append({"where": "/page", "kind": "layout-not-preserved", "count": dropped})
+        if self._preserve_tracked_changes and any(self._tracked.values()):
+            blocks = self._keep_revisions(blocks, root, notes)
+        elif self._tracked["deletions"] > 0:
+            # Accepting a deleted paragraph mark joins it to the next paragraph, as Word does.
+            blocks = revisions.accepted_blocks(blocks)
+        doc["blocks"] = blocks
         if self._comments is not None:
             comments, dropped_comments = self._comments.finish()
             if comments:
@@ -507,6 +580,10 @@ class DocxReader:
             notes.extend(dropped_comments)
         if notes:
             doc["unrepresented"] = notes
+        # Counts only, and only when there are any: a document with no revisions reads
+        # exactly as it did before the signal existed.
+        if any(self._tracked.values()):
+            doc["trackedChanges"] = {"present": True, **self._tracked}
         # A .dotx reads exactly like its .docx twin, and says so.
         if self._source_kind == office_template.TEMPLATE:
             doc["sourceKind"] = office_template.TEMPLATE
@@ -847,7 +924,10 @@ class DocxReader:
         self._band_parts = {}
         self._band_rels = {}
         self._chart_parts = {}
+        self._tracked = {"insertions": 0, "deletions": 0, "moves": 0, "formatChanges": 0}
         for name in archive.names():
+            if _WORD_PART_RE.match(name):
+                self._count_tracked_changes(archive.read(name) or b"")
             band_rels = _BAND_RELS_RE.match(name)
             if band_rels is not None:
                 # A DOCTYPE leaves the part with no relationships, so nothing resolves.
@@ -871,6 +951,7 @@ class DocxReader:
         """
         self._footnote_nodes = {}
         self._footnote_rels = {}
+        self._footnotes_root = None
         target = _rel_target_of_type(rels_xml, "footnotes") if rels_xml is not None else None
         if target is None:
             return
@@ -883,6 +964,7 @@ class DocxReader:
         root = _parse_xml(xml)
         if root is None:
             return
+        self._footnotes_root = root
         for node in list(root):
             if _local(node.tag) == "footnote" and _w_attr(node, "type") in (None, "normal"):
                 footnote_id = _w_attr(node, "id")
@@ -908,6 +990,11 @@ class DocxReader:
             return None
         if footnote_id not in self._footnote_cache:
             rels, self._rels = self._rels, self._footnote_rels
+            # A footnote is its own story: the revision its mark sits in, and the body's
+            # open move ranges, are not its own.
+            saved = (self._rev_arrival, self._rev_departure, self._run_format, self._open_moves)
+            self._rev_arrival = self._rev_departure = self._run_format = None
+            self._open_moves = {"from": {}, "to": {}}
             self._in_footnote = True
             try:
                 self._footnote_cache[footnote_id] = self._parse_block_container(
@@ -916,10 +1003,175 @@ class DocxReader:
             finally:
                 self._rels = rels
                 self._in_footnote = False
+                self._rev_arrival, self._rev_departure, self._run_format, self._open_moves = saved
         blocks = self._footnote_cache[footnote_id]
         # A copy each time: a footnote referenced twice must not hand the
         # caller one list object in two places.
         return None if blocks == [] else {"text": "", "footnote": {"blocks": copy.deepcopy(blocks)}}
+
+    # ─── Tracked changes ─────────────────────────────────────────────────
+
+    def _count_tracked_changes(self, xml: bytes) -> None:
+        """Add one part's revision markup to the counts. A move is one passage however many
+        runs it spans: counted by the names that tie its source and destination ranges
+        together, or, in a file without range markers, by the larger of its source and
+        destination element counts. PHP `countTrackedChanges()`."""
+        names: set[str] = set()
+        moved = {"moveFrom": 0, "moveTo": 0}
+        for el, _, _ in _revision_nodes(_revision_root(xml)):
+            local = _local(el.tag)
+            if local in _REVISION_KINDS:
+                self._tracked[_REVISION_KINDS[local]] += 1
+            elif local in ("moveFromRangeStart", "moveToRangeStart"):
+                names.add(_w_attr(el, "name") or "")
+            elif local in moved:
+                moved[local] += 1
+        self._tracked["moves"] += len(names) if names else max(moved.values())
+
+    def _keep_revisions(self, blocks: list[Any], root: ET.Element, notes: list[dict[str, Any]]) -> list[Any]:
+        """What was read with its revisions, brought inside the model's rules, and a note of
+        what could not be kept."""
+        for part in (root, self._footnotes_root):
+            for el, parent, grand in _revision_nodes(part):
+                local = _local(el.tag)
+                if (
+                    local in _UNKEPT_REVISIONS
+                    or (parent == "trPr" and local in ("ins", "del"))
+                    or (local == "rPrChange" and parent == "rPr" and grand == "pPr")
+                ):
+                    self._rev_unkept += 1
+        doc, changed = revisions.from_read({"blocks": blocks})
+        self._rev_unkept += changed
+        if self._rev_unkept > 0:
+            notes.append({"where": "/blocks", "kind": "tracked-change", "count": self._rev_unkept})
+        in_bands = sum(
+            1
+            for xml in self._band_parts.values()
+            for el, _, _ in _revision_nodes(_revision_root(xml))
+            if _local(el.tag) in _REVISION_KINDS or _local(el.tag) in ("moveFrom", "moveTo")
+        )
+        if in_bands > 0:
+            # A header or footer is read as the default read reads it: accepted.
+            notes.append({"where": "/page", "kind": "tracked-change", "count": in_bands})
+        return doc["blocks"]
+
+    def _preserving(self) -> bool:
+        """Whether revisions are read into the model here: asked for, and not in a header or footer."""
+        return self._preserve_tracked_changes and not self._in_band
+
+    def _revision_entry(self, el: ET.Element) -> dict[str, Any]:
+        """A revision entry from an element's attributes: a temporary id, the author cleaned
+        to the alphabet the model allows, and the date when it is a valid one. Anything
+        changed is counted."""
+        raw = _w_attr(el, "author") or ""
+        author = revisions.clean_author(raw)
+        if author != raw or author == "":
+            self._rev_unkept += 1
+        self._rev_seq += 1
+        entry: dict[str, Any] = {"id": f"t{self._rev_seq}", "author": author or revisions.UNKNOWN_AUTHOR}
+        date = _w_attr(el, "date")
+        if revisions.is_date(date):
+            entry["date"] = date
+        elif date is not None:
+            self._rev_unkept += 1
+        return entry
+
+    def _enter_revision(self, node: ET.Element) -> Callable[[Any], None] | None:
+        """Read what follows as inside a w:ins, w:del, w:moveFrom or w:moveTo; returns what
+        ends it. A second insertion inside an insertion (or deletion inside a deletion) has
+        no slot: the outer one is kept, the inner counted, its text read."""
+        kind = _REVISION_WRAPPERS[_local(node.tag)]
+        arrival = kind in ("insert", "moveTo")
+        if (self._rev_arrival if arrival else self._rev_departure) is not None:
+            self._rev_unkept += 1
+            return None
+        entry = self._revision_entry(node)
+        if kind in ("moveFrom", "moveTo"):
+            open_ranges = self._open_moves["from" if kind == "moveFrom" else "to"]
+            if open_ranges:
+                entry["name"] = next(reversed(open_ranges.values()))  # the innermost range
+        if arrival:
+            self._rev_arrival = (kind, entry)
+        else:
+            self._rev_departure = (kind, entry)
+
+        def leave(_: Any) -> None:
+            if arrival:
+                self._rev_arrival = None
+            else:
+                self._rev_departure = None
+
+        return leave
+
+    def _move_range(self, node: ET.Element) -> None:
+        """A move range's start or end: which name a moveFrom or moveTo inside it belongs to."""
+        name = _local(node.tag)
+        open_ranges = self._open_moves["from" if name.startswith("moveFrom") else "to"]
+        range_id = _w_attr(node, "id") or ""
+        open_ranges.pop(range_id, None)  # a reused id moves to the top
+        if name.endswith("Start"):
+            open_ranges[range_id] = _w_attr(node, "name") or ""
+
+    def _with_revision(self, run: dict[str, Any], with_format: bool = True) -> dict[str, Any]:
+        """A run with the revision it is read inside and, unless it is a footnote mark, its
+        w:r's formatting change."""
+        if not self._preserving():
+            return run
+        rev = dict(slot for slot in (self._rev_arrival, self._rev_departure) if slot is not None)
+        if with_format and self._run_format is not None:
+            rev["format"] = self._run_format
+        return {**run, "revision": rev} if rev else run
+
+    def _format_entry(self, r_pr: ET.Element | None) -> dict[str, Any] | None:
+        """A w:rPr's w:rPrChange as a format entry, `from` holding the old properties as
+        model run keys."""
+        change = _first_child_by_name(r_pr, "rPrChange")
+        if change is None:
+            return None
+        old = _first_child_by_name(change, "rPr")
+        props = self._parse_run_properties(old) if old is not None else {}
+        flags = {key: True for key in revisions.FLAGS if props.get(key)}
+        rest = {key: props[key] for key in revisions.RUN_FORMAT_KEYS if key not in revisions.FLAGS and key in props}
+        return {**self._revision_entry(change), "from": {**flags, **rest}}
+
+    def _paragraph_revision(self, p_pr: ET.Element | None, style: str | None) -> dict[str, Any] | None:
+        """A paragraph's own revision: its mark's insertion or deletion and its w:pPrChange.
+        A moved mark has no slot and reads as an insertion or a deletion; a style or
+        numbering change has none either and is counted."""
+        if p_pr is None or not self._preserving():
+            return None
+        rev: dict[str, Any] = {}
+        mark = _first_child_by_name(p_pr, "rPr")
+        for local, kind in (("ins", "insert"), ("moveTo", "insert"), ("del", "delete"), ("moveFrom", "delete")):
+            el = _first_child_by_name(mark, local)
+            if el is None:
+                continue
+            if kind in rev or local in ("moveTo", "moveFrom"):
+                self._rev_unkept += 1
+            if kind not in rev:
+                rev[kind] = self._revision_entry(el)
+        change = _first_child_by_name(p_pr, "pPrChange")
+        if change is not None:
+            old = _first_child_by_name(change, "pPr")
+            old_style = _w_attr(_first_child_by_name(old, "pStyle"), "val")
+            if old_style != style or (_first_child_by_name(old, "numPr") is None) != (_first_child_by_name(p_pr, "numPr") is None):
+                self._rev_unkept += 1  # a style or list change: the model keeps the paragraph as it is now
+            entry = self._revision_entry(change)
+            align = _ALIGNMENTS.get(_w_attr(_first_child_by_name(old, "jc"), "val") or "")
+            entry["from"] = {**({"align": align} if align is not None else {}), **_parse_paragraph_properties(old)}
+            rev["format"] = entry
+        return rev or None
+
+    def _flattened(self, p: dict[str, Any]) -> list[dict[str, Any]]:
+        """Runs for a place the model holds as plain text (a code block, the title): every
+        revision accepted there, and counted."""
+        if not self._preserve_tracked_changes:
+            return p["runs"]
+        carrier = {"type": "paragraph", "runs": p["runs"]}
+        if p["revision"] is not None:
+            carrier["revision"] = p["revision"]
+        self._rev_unkept += revisions.accept_blocks([carrier])[1][0]
+        return revisions.accept_runs(p["runs"])
 
     def _parse_core_title(self) -> str | None:
         """dc:title from docProps/core.xml -- None when missing or empty."""
@@ -1143,7 +1395,13 @@ class DocxReader:
                 # A change of orderedness at the top level starts a new list.
                 if pending_list and ilvl == 0 and pending_list[0]["ordered"] != ordered:
                     flush_list()
-                pending_list.append({"ilvl": ilvl, "ordered": ordered, "runs": p["runs"]})
+                item = {"ilvl": ilvl, "ordered": ordered, "runs": p["runs"]}
+                mark = {k: v for k, v in (p["revision"] or {}).items() if k in revisions.ITEM_KINDS}
+                if mark:
+                    item["revision"] = mark
+                pending_list.append(item)
+                if p["revision"] is not None and "format" in p["revision"]:
+                    self._rev_unkept += 1  # a list item has no paragraph formatting to change
                 continue
 
             if p["style"] == "CodeBlock":
@@ -1152,7 +1410,7 @@ class DocxReader:
                 if not pending_code and p["codeLanguage"] is not None:
                     pending_code_language = p["codeLanguage"]
                 # Soft line breaks inside a single code paragraph are lines too.
-                text = "".join(r["text"] for r in p["runs"])
+                text = "".join(r["text"] for r in self._flattened(p))
                 pending_code.extend(text.split("\n"))
                 continue
 
@@ -1162,18 +1420,27 @@ class DocxReader:
                 para: dict[str, Any] = {"type": "paragraph", "runs": p["runs"]}
                 if p["align"] is not None:
                     para["align"] = p["align"]
+                if p["revision"] is not None:
+                    para["revision"] = p["revision"]
                 pending_quote.append(para)
                 continue
 
             flush_all()
 
             if top_level and p["style"] == "Title" and self._title is None:
-                self._title = _plain_text(p["runs"])
+                self._title = _plain_text(self._flattened(p))
                 continue
 
             # Images render as their own blocks; text in the same paragraph
             # (unusual, but legal) still becomes a paragraph first.
             has_text = _plain_text(p["runs"]) != ""
+
+            revision: dict[str, Any] = {}
+            if p["revision"] is not None:
+                if has_text or (p["runs"] and not p["images"]):
+                    revision = {"revision": p["revision"]}
+                else:
+                    self._rev_unkept += len(p["revision"])  # a paragraph the model does not keep: no text
 
             level = None
             if p["style"] is not None:
@@ -1184,8 +1451,11 @@ class DocxReader:
                 level = min(p["outlineLvl"] + 1, 6)
 
             if split:
-                # The paragraph between breaks, each break a block. Its pictures and any
-                # page break follow, as for a paragraph that does not split.
+                # The paragraph between breaks, each break a block. The paragraph mark ends
+                # the last piece, so its revision goes there; its pictures and any page
+                # break follow, as for a paragraph that does not split.
+                if p["revision"] is not None and not p["segments"][-1]:
+                    self._rev_unkept += len(p["revision"])
                 for k, segment in enumerate(p["segments"]):
                     if k > 0:
                         blocks.append({"type": "columnBreak"})
@@ -1199,6 +1469,8 @@ class DocxReader:
                     if p["align"] is not None:
                         piece["align"] = p["align"]
                     piece.update(copy.deepcopy(p["props"]))
+                    if k == len(p["segments"]) - 1 and p["revision"] is not None:
+                        piece["revision"] = p["revision"]
                     blocks.append(piece)
                 blocks.extend(p["images"])
                 if p["pageBreak"]:
@@ -1218,12 +1490,14 @@ class DocxReader:
                 if p["align"] is not None:
                     heading["align"] = p["align"]
                 heading.update(p["props"])
+                heading.update(revision)
                 blocks.append(heading)
             elif has_text or (p["runs"] and not p["images"]):
                 para = {"type": "paragraph", "runs": p["runs"]}
                 if p["align"] is not None:
                     para["align"] = p["align"]
                 para.update(p["props"])
+                para.update(revision)
                 blocks.append(para)
             elif not has_text and not p["images"] and p["bottomBorder"]:
                 blocks.append({"type": "hr"})
@@ -1348,13 +1622,7 @@ class DocxReader:
                 style = _w_attr(style_node, "val")
             jc = _first_child_by_name(p_pr, "jc")
             if jc is not None:
-                align = {
-                    "center": "center",
-                    "right": "right",
-                    "end": "right",
-                    "both": "justify",
-                    "distribute": "justify",
-                }.get(_w_attr(jc, "val") or "")
+                align = _ALIGNMENTS.get(_w_attr(jc, "val") or "")
             outline = _first_child_by_name(p_pr, "outlineLvl")
             if outline is not None:
                 value = _w_attr(outline, "val")
@@ -1406,6 +1674,11 @@ class DocxReader:
             "fieldOverflow": 0,
             "fieldsOff": fields_off,
         }
+        revision = self._paragraph_revision(p_pr, style)
+        if not self._preserve_tracked_changes and not self._in_band and _mark_deleted(p_pr):
+            # The default read accepts a deleted paragraph mark too: carried this far, then
+            # joined to the next paragraph once the document is read.
+            revision = {"delete": {"id": "accepted", "author": revisions.UNKNOWN_AUTHOR}}
         runs = self._parse_inline_container(p, None, state)
         # A field still capturing at the paragraph's end: its text, as text.
         runs.extend({"text": f["text"]} for f in state["fields"] if f["token"] is not None and f["text"] != "")
@@ -1422,6 +1695,7 @@ class DocxReader:
                 segments[-1].append(run)
 
         return {
+            "revision": revision,
             "style": style,
             "align": align,
             "props": props,
@@ -1513,10 +1787,17 @@ class DocxReader:
                 if target is None and anchor is not None and anchor != "":
                     target = "#" + anchor
                 stack.append((iter(list(node)), target if target is not None else current_link, out, None))
+            elif name in _REVISION_WRAPPERS and self._preserving():
+                stack.append((iter(list(node)), current_link, out, self._enter_revision(node)))
+            elif name in ("del", "moveFrom"):
+                continue  # accepted: a deletion's text is dropped, a move's source too
+            elif name in _MOVE_RANGES:
+                if self._preserving():
+                    self._move_range(node)
             elif name in _SKIPPED_INLINE:
                 continue
             else:
-                # ins, fldSimple, smartTag, sdt(run-level), … -- descend.
+                # ins, moveTo, fldSimple, smartTag, sdt(run-level), … -- descend.
                 stack.append((iter(list(node)), current_link, out, None))
 
         return runs
@@ -1548,6 +1829,8 @@ class DocxReader:
         r_pr = _first_child_by_name(r, "rPr")
         if r_pr is not None:
             props = self._parse_run_properties(r_pr)
+        self._run_format = self._format_entry(r_pr) if self._preserving() else None
+        deleted = self._rev_departure is not None
 
         out: list[dict[str, Any]] = []
         text = ""
@@ -1573,7 +1856,7 @@ class DocxReader:
                         run_props = props if done["props"] is None else done["props"]
                         out.append({**self._run_from(done["text"], run_props, link, r), "field": done["token"]})
                         state["seenText"] = True
-            elif name == "t":
+            elif name == "t" or name == "delText" and deleted:
                 capture = None if self._in_band else _body_field_capture(state)
                 if capture is False:
                     continue  # an instruction's own text, not the document's
@@ -1600,7 +1883,7 @@ class DocxReader:
                 if note is not None:
                     flush()
                     ids = self._comment_ids(r)
-                    out.append({**note, "comments": ids} if ids is not None else note)
+                    out.append(self._with_revision({**note, "comments": ids} if ids is not None else note, False))
             elif name == "commentReference":
                 # A point comment: one whose range kept no text, or had none.
                 ids = self._comments.point_at(node) if self._comments is not None else None
@@ -1608,7 +1891,9 @@ class DocxReader:
                     flush()
                     out.append({"text": "", "comments": ids})
             elif name == "br":
-                if _w_attr(node, "type") == "page":
+                if deleted and _w_attr(node, "type") in ("page", "column"):
+                    self._rev_unkept += 1  # a deleted page or column break: not made live
+                elif _w_attr(node, "type") == "page":
                     state["pageBreak"] = True
                 elif _w_attr(node, "type") == "column":
                     # A run of its own, so the paragraph can split there.
@@ -1621,6 +1906,8 @@ class DocxReader:
                     state["afterMark"] = False  # a tab after the mark is the mark's too
                     continue
                 text += "\t"
+            elif name == "drawing" and deleted:
+                self._rev_unkept += 1  # a deleted picture: not made live
             elif name == "drawing":
                 image = self._parse_drawing(node)
                 if image is not None:
@@ -1657,7 +1944,7 @@ class DocxReader:
         ids = self._comment_ids(r)
         if ids is not None:
             run["comments"] = ids
-        return run
+        return self._with_revision(run)
 
     @staticmethod
     def _parse_run_properties(r_pr: ET.Element) -> dict[str, Any]:
@@ -2180,6 +2467,33 @@ _CHART_PART_RE = re.compile(r"^word/charts/[^/]+\.xml$")
 # ─── Lists ───────────────────────────────────────────────────────────────
 
 
+#: `w:jc` values with a model alignment; left is the absence of one.
+_ALIGNMENTS = {"center": "center", "right": "right", "end": "right", "both": "justify", "distribute": "justify"}
+
+
+def _revision_root(xml: bytes) -> ET.Element | None:
+    """A part's root when it can hold revision markup, else None."""
+    return _parse_xml(xml) if _REVISION_MARKUP.search(xml) is not None else None
+
+
+def _revision_nodes(root: ET.Element | None) -> Iterator[tuple[ET.Element, str, str]]:
+    """Every WordprocessingML element under a part's root, in document order, with its
+    parent's and grandparent's local names."""
+    stack = [(root, "", "")] if root is not None else []
+    while stack:
+        el, parent, grand = stack.pop()
+        if isinstance(el.tag, str) and "wordprocessingml" in el.tag.rpartition("}")[0]:
+            yield el, parent, grand
+        name = _local(el.tag)
+        stack.extend((child, name, parent) for child in reversed(el))
+
+
+def _mark_deleted(p_pr: ET.Element | None) -> bool:
+    """Whether a paragraph's mark is deleted, or moved away."""
+    mark = _first_child_by_name(p_pr, "rPr")
+    return any(_first_child_by_name(mark, name) is not None for name in ("del", "moveFrom"))
+
+
 def _assemble_list(entries: list[dict[str, Any]]) -> dict[str, Any]:
     """Assemble a flat run of numbered paragraphs into the nested list model."""
     block: dict[str, Any] = {"type": "list"}
@@ -2205,7 +2519,7 @@ def _assemble_list(entries: list[dict[str, Any]]) -> dict[str, Any]:
                 stack.append(last["children"])
                 parent = stack[-1]
             # …unless there is no parent item yet, in which case stay put.
-        parent.append({"runs": entry["runs"]})
+        parent.append({key: entry[key] for key in ("runs", "revision") if key in entry})
 
     return block
 
@@ -2271,6 +2585,7 @@ def _band_blocks_only(blocks: list[dict[str, Any]]) -> tuple[list[dict[str, Any]
     return out, images, charts
 
 
+_WORD_PART_RE = re.compile(r"^word/[^/]+[.]xml$")
 _BAND_PART_RE = re.compile(r"^word/(header|footer)\d*\.xml$")
 _BAND_RELS_RE = re.compile(r"^word/_rels/((?:header|footer)\d*\.xml)\.rels$")
 _HEX6_BARE_RE = re.compile(r"^[0-9A-F]{6}$")

@@ -27,6 +27,7 @@ def test_exports_a_json_schema_for_llm_tool_registration() -> None:
     assert set(schema["$defs"]) == {
         "run",
         "comment",
+        "revisionEntry",
         "listItem",
         "border",
         "boxBorders",

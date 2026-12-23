@@ -35,7 +35,7 @@ from ..helpers.php import (
     php_str,
 )
 from ..writer import template_section
-from . import comments, run_walk
+from . import comments, revisions, run_walk
 from .schema import Schema
 
 _HEX6 = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -490,6 +490,8 @@ class Validator:
             _validate_inherited_columns(stretch, doc, errors)
         self._validate_blocks(doc["blocks"], "blocks", errors)
         _validate_bookmarks(doc, errors)
+        # Tracked changes: every revision a run or a paragraph carries, across the document.
+        errors.extend(revisions.validate(doc))
 
         return errors
 

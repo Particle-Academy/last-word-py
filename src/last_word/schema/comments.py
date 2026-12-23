@@ -143,6 +143,10 @@ def is_name(name: Any, cap: int) -> bool:
     return name[0] not in _EDGE_SPACE and name[-1] not in _EDGE_SPACE
 
 
+def has_refused_name_char(name: str) -> bool:
+    return _NAME_REFUSED.search(name) is not None
+
+
 def clean_name(name: str, cap: int) -> str:
     """A name cleaned into one `is_name()` accepts, or "" when nothing is left."""
     name = _NAME_REFUSED.sub("", name).strip(_EDGE_SPACE)

@@ -18,6 +18,7 @@ from typing import Any
 
 from ..helpers import chart as chart_model
 from ..helpers.php import is_numeric, php_int, php_str, php_truthy
+from ..schema import revisions
 
 #: Characters backslash-escaped in plain text. Backslash goes FIRST or the
 #: escapes added by the later replacements get escaped in turn.
@@ -34,7 +35,9 @@ class ToMarkdown:
         if isinstance(title, str) and title != "":
             parts.append("# " + self._escape(title))
 
-        for block in _iter_list(doc.get("blocks")):
+        # GFM has no tracked changes: accepted, so deleted text is never live text. A
+        # block whose paragraph mark was deleted is joined into the next.
+        for block in revisions.accepted_blocks(_iter_list(doc.get("blocks"))):
             if not isinstance(block, dict):
                 continue
             md = self._block(block)

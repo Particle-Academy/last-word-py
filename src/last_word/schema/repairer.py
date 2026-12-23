@@ -38,7 +38,7 @@ from ..helpers.php import (
     php_truthy,
 )
 from ..helpers.chart import label as chart_label
-from . import comments, run_walk
+from . import comments, revisions, run_walk
 from .schema import Schema
 from .validator import _HEX6, _IMAGE_SRC, Validator, is_meta_object
 
@@ -77,6 +77,7 @@ class Repairer:
 
         out["blocks"] = self._repair_blocks(out["blocks"], "blocks")
         out = comments.repair(out, self._notes)
+        out = revisions.repair(out, self._notes)  # only what is safe to fix
         if isinstance(out.get("page"), dict):
             if "start" in out["page"]:
                 out["page"] = {key: value for key, value in out["page"].items() if key != "start"}

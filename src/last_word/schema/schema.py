@@ -286,7 +286,7 @@ class Schema:
         §1.2 makes this the reconciled answer and moves Node to it, so this is
         the side to be on.)
         """
-        from . import comments  # after Schema exists: its rules walk runs with it
+        from . import comments, revisions  # after Schema exists: their rules walk runs with it
 
         hex_color: dict[str, Any] = {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"}
         points: dict[str, Any] = {"type": "number", "description": "Points."}
@@ -446,6 +446,7 @@ class Schema:
                 },
                 "footnote": {"$ref": "#/$defs/footnote"},
                 "comments": comments.run_json_schema(),
+                "revision": revisions.run_json_schema(),
             },
         }
 
@@ -458,6 +459,7 @@ class Schema:
             "properties": {
                 "runs": runs,
                 "children": {"type": "array", "items": {"$ref": "#/$defs/listItem"}},
+                "revision": revisions.paragraph_json_schema(revisions.ITEM_KINDS),
                 **paragraph_props,
             },
         }
@@ -569,6 +571,7 @@ class Schema:
                         "maximum": Schema.MAX_HEADING_LEVEL,
                     },
                     "runs": runs,
+                    "revision": revisions.paragraph_json_schema(revisions.PARAGRAPH_KINDS),
                     **paragraph_props,
                 },
                 "description": (
@@ -583,6 +586,7 @@ class Schema:
                 "properties": {
                     "type": {"const": "paragraph"},
                     "runs": runs,
+                    "revision": revisions.paragraph_json_schema(revisions.PARAGRAPH_KINDS),
                     **paragraph_props,
                 },
             },
@@ -869,6 +873,7 @@ class Schema:
             "$defs": {
                 "run": run,
                 "comment": comments.json_schema_def(),
+                "revisionEntry": revisions.entry_json_schema(),
                 "listItem": list_item,
                 "border": border,
                 "boxBorders": box_borders,
