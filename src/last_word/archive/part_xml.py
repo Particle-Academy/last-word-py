@@ -10,18 +10,45 @@ The check has two halves, and the second is the one that decides:
   only the prolog: searching the whole part for the word would refuse legitimate text.
 - The parser is then asked: a `TreeBuilder` whose `doctype` callback stops the parse
   the moment expat reports a declaration, before any entity in the body is reached.
+
+Element nesting is limited to `MAX_DEPTH`, counted by that same builder as each element
+opens. Expat has no ceiling of its own, so without the count a part nested a hundred
+thousand deep would build a tree.
 """
 
 from __future__ import annotations
 
+from typing import Any
 from xml.etree import ElementTree as ET
+
+
+#: The deepest element nesting read, the root counting as 1. PHP and Node refuse at the same depth.
+MAX_DEPTH = 257
 
 
 class _Refused(Exception):
     """A doctype declaration reached the parser."""
 
 
+class _TooDeep(Exception):
+    """An element opened past `MAX_DEPTH`."""
+
+
 class _RefusingBuilder(ET.TreeBuilder):
+    def __init__(self) -> None:
+        super().__init__()
+        self._depth = 0
+
+    def start(self, tag: Any, attrs: dict[Any, Any]) -> ET.Element:
+        self._depth += 1
+        if self._depth > MAX_DEPTH:
+            raise _TooDeep
+        return super().start(tag, attrs)
+
+    def end(self, tag: Any) -> ET.Element:
+        self._depth -= 1
+        return super().end(tag)
+
     def doctype(self, name: str, pubid: str | None, system: str | None) -> None:
         raise _Refused
 
@@ -37,12 +64,12 @@ def _bytes(xml: bytes | str) -> bytes:
 
 
 def parse(xml: bytes | str | None) -> ET.Element | None:
-    """The part's root element, or None when absent, empty, malformed or refused."""
+    """The part's root element, or None when absent, empty, malformed, nested too deep or refused."""
     if xml is None or xml == b"" or xml == "" or prolog_declares_doctype(xml):
         return None
     try:
         return _parse(_bytes(xml))
-    except (_Refused, ET.ParseError, ValueError, LookupError):
+    except (_Refused, _TooDeep, ET.ParseError, ValueError, LookupError):
         return None
 
 
@@ -56,21 +83,21 @@ def declares_doctype(xml: bytes | str) -> bool:
         _parse(_bytes(xml))
     except _Refused:
         return True
-    except (ET.ParseError, ValueError, LookupError):
+    except (_TooDeep, ET.ParseError, ValueError, LookupError):
         return False
     return False
 
 
 def refused(xml: bytes | str) -> bool:
     """Whether a part is refused, as opposed to merely malformed or fine: it declares a
-    DOCTYPE, or it is in an encoding the parser cannot read."""
+    DOCTYPE, it is in an encoding the parser cannot read, or it nests past `MAX_DEPTH`."""
     if xml == b"" or xml == "":
         return False
     if prolog_declares_doctype(xml):
         return True
     try:
         _parse(_bytes(xml))
-    except (_Refused, ValueError, LookupError):
+    except (_Refused, _TooDeep, ValueError, LookupError):
         return True
     except ET.ParseError:
         return False

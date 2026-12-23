@@ -11,6 +11,10 @@ minor.
 
 ## [Unreleased]
 
+### Security
+
+- **An XML part nested past 257 elements deep is refused**, the limit PHP and Node enforce (PHP 0.22.0). Expat has no ceiling of its own, so a `.docx` part nested a hundred thousand deep used to be built in full; it now reads as a part that does not parse, counted as each element opens. The `.odt` reader already had this limit. **Consumer action:** none; no real file nests that deep.
+
 ## [0.13.0] - 2026-12-22
 
 ### Added

@@ -315,6 +315,52 @@ def test_parse_dom_refuses_too() -> None:
         parse_dom("��" + "\0".join(f"{DOCTYPE}<r/>") + "\0")
 
 
+# ---------------- the nesting limit ----------------
+
+
+def nested(depth: int, prefix: str = '<?xml version="1.0" encoding="UTF-8"?>') -> str:
+    """A part whose elements nest exactly `depth` deep, the root counted as 1."""
+    return prefix + "<e>" * depth + "deep" + "</e>" * depth
+
+
+def test_the_nesting_limit_is_257_as_in_php() -> None:
+    from last_word.archive import part_xml
+    from last_word.reader.odt.xml_dom import MAX_ELEMENT_DEPTH
+
+    assert part_xml.MAX_DEPTH == 257 == MAX_ELEMENT_DEPTH
+
+
+@pytest.mark.parametrize("encoding", ENCODINGS)
+def test_parses_a_part_nested_257_deep_and_refuses_one_nested_258(encoding: str) -> None:
+    from last_word.archive.part_xml import parse
+
+    assert parse(ENCODINGS[encoding](nested(257))) is not None
+    assert parse(ENCODINGS[encoding](nested(258))) is None
+
+
+def test_depth_counts_open_elements_not_elements() -> None:
+    from last_word.archive.part_xml import parse
+
+    assert parse("<r>" + "<c><d/></c>" * 5000 + "</r>") is not None
+    assert parse(nested(256, "").replace("deep", "<d/><d/>")) is not None
+    assert parse(nested(257, "").replace("deep", "<d/>")) is None
+
+
+def test_a_part_nested_a_hundred_thousand_deep_is_refused_not_built() -> None:
+    parts = docx()
+    parts["word/header1.xml"] = nested(100_000).encode()
+    assert read(parts).count(MARKER) == 5
+    parts["word/document.xml"] = nested(100_000).encode()
+    assert read(parts) == "(refused)"
+
+
+def test_a_package_declaration_nested_too_deep_is_refused_rather_than_unchecked() -> None:
+    parts = declaring_macros()
+    parts["[Content_Types].xml"] = nested(258).encode()
+    with pytest.raises(OfficeTemplateRefused):
+        last_word.read(rezip(parts))
+
+
 # ---------------- nothing else parses ----------------
 
 
