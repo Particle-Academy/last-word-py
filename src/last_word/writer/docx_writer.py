@@ -868,17 +868,17 @@ class DocxWriter:
         # declare only the extensions the document actually contains. The
         # shipped PHP engine declares png and jpeg unconditionally and this port
         # follows it; both are valid OOXML.
-        xml = xml_declaration()
-        xml += '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-        xml += (
+        xml = [xml_declaration()]
+        xml.append('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">')
+        xml.append(
             '<Default Extension="rels" ContentType="application/vnd.openxmlformats-'
             'package.relationships+xml"/>'
         )
-        xml += '<Default Extension="xml" ContentType="application/xml"/>'
-        xml += '<Default Extension="png" ContentType="image/png"/>'
-        xml += '<Default Extension="jpeg" ContentType="image/jpeg"/>'
+        xml.append('<Default Extension="xml" ContentType="application/xml"/>')
+        xml.append('<Default Extension="png" ContentType="image/png"/>')
+        xml.append('<Default Extension="jpeg" ContentType="image/jpeg"/>')
         if self._charts:
-            xml += (
+            xml.append(
                 '<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-'
                 'officedocument.spreadsheetml.sheet"/>'
             )
@@ -886,57 +886,57 @@ class DocxWriter:
         # cover: an image with no declared type is a package Word cannot read.
         extensions = {name.rpartition(".")[2] for name in self._template_media()} - {"png", "jpeg"}
         for ext in sorted(extensions):
-            xml += f'<Default Extension="{ext}" ContentType="{template_section.MEDIA[ext]}"/>'
-        xml += (
+            xml.append(f'<Default Extension="{ext}" ContentType="{template_section.MEDIA[ext]}"/>')
+        xml.append(
             '<Override PartName="/word/document.xml" ContentType="application/vnd.'
             'openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
         )
-        xml += (
+        xml.append(
             '<Override PartName="/word/styles.xml" ContentType="application/vnd.'
             'openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
         )
-        xml += (
+        xml.append(
             '<Override PartName="/word/numbering.xml" ContentType="application/vnd.'
             'openxmlformats-officedocument.wordprocessingml.numbering+xml"/>'
         )
         if self._has_settings:
-            xml += (
+            xml.append(
                 '<Override PartName="/word/settings.xml" ContentType="application/vnd.'
                 'openxmlformats-officedocument.wordprocessingml.settings+xml"/>'
             )
         if self._template is not None and self._template.theme is not None:
-            xml += (
+            xml.append(
                 '<Override PartName="/word/theme/theme1.xml" ContentType="application/vnd.'
                 'openxmlformats-officedocument.theme+xml"/>'
             )
         for name in [*self._bands, *(part[len("word/") : -len(".xml")] for part in self._template_parts())]:
             kind = "header" if name.startswith("header") else "footer"
-            xml += (
+            xml.append(
                 f'<Override PartName="/word/{name}.xml" ContentType="application/vnd.'
                 f'openxmlformats-officedocument.wordprocessingml.{kind}+xml"/>'
             )
         if self._footnotes:
-            xml += (
+            xml.append(
                 '<Override PartName="/word/footnotes.xml" ContentType="application/vnd.'
                 'openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>'
             )
         for name in ("comments", "commentsExtended")[: self._comments.has() + self._comments.has_extended()]:
-            xml += (
+            xml.append(
                 f'<Override PartName="/word/{name}.xml" ContentType="application/vnd.'
                 f'openxmlformats-officedocument.wordprocessingml.{name}+xml"/>'
             )
         for n in range(1, len(self._charts) + 1):
-            xml += (
+            xml.append(
                 f'<Override PartName="/word/charts/chart{n}.xml" ContentType="application/vnd.'
                 'openxmlformats-officedocument.drawingml.chart+xml"/>'
             )
         if has_core:
-            xml += (
+            xml.append(
                 '<Override PartName="/docProps/core.xml" ContentType="application/vnd.'
                 'openxmlformats-package.core-properties+xml"/>'
             )
-        xml += "</Types>"
-        return xml
+        xml.append("</Types>")
+        return "".join(xml)
 
     def _build_top_rels(self, has_core: bool) -> str:
         xml = xml_declaration()
@@ -978,41 +978,41 @@ class DocxWriter:
         )
 
     def _build_document_rels(self) -> str:
-        xml = xml_declaration()
-        xml += (
+        xml = [xml_declaration()]
+        xml.append(
             '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/'
             'relationships">'
         )
-        xml += (
+        xml.append(
             '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/'
             'officeDocument/2006/relationships/styles" Target="styles.xml"/>'
         )
-        xml += (
+        xml.append(
             '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/'
             'officeDocument/2006/relationships/numbering" Target="numbering.xml"/>'
         )
         if self._template is not None and self._template.theme is not None:
-            xml += (
+            xml.append(
                 '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/'
                 'officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>'
             )
         if self._has_settings:
-            xml += (
+            xml.append(
                 '<Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/'
                 'officeDocument/2006/relationships/settings" Target="settings.xml"/>'
             )
         if self._footnotes:
-            xml += (
+            xml.append(
                 '<Relationship Id="rIdFootnotes" Type="http://schemas.openxmlformats.org/'
                 'officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>'
             )
         if self._comments.has():
-            xml += (
+            xml.append(
                 '<Relationship Id="rIdComments" Type="http://schemas.openxmlformats.org/'
                 'officeDocument/2006/relationships/comments" Target="comments.xml"/>'
             )
             if self._comments.has_extended():
-                xml += (
+                xml.append(
                     '<Relationship Id="rIdCommentsExtended" Type="http://schemas.microsoft.com/office/'
                     '2011/relationships/commentsExtended" Target="commentsExtended.xml"/>'
                 )
@@ -1020,13 +1020,13 @@ class DocxWriter:
         targets += [(part[len("word/") : -len(".xml")], carried["rid"]) for part, carried in self._template_parts().items()]
         for name, rid in targets:
             kind = "header" if name.startswith("header") else "footer"
-            xml += (
+            xml.append(
                 f'<Relationship Id="{rid}" Type="http://schemas.openxmlformats.org/'
                 f'officeDocument/2006/relationships/{kind}" Target="{name}.xml"/>'
             )
-        xml += self._relationships(self._rels)
-        xml += "</Relationships>"
-        return xml
+        xml.append(self._relationships(self._rels))
+        xml.append("</Relationships>")
+        return "".join(xml)
 
     def _rels_xml(self, rels: dict[str, dict[str, str]]) -> str:
         """A part's own relationships part. Mirrors PHP `relsXml()`."""
@@ -1040,30 +1040,30 @@ class DocxWriter:
     @staticmethod
     def _relationships(rels: dict[str, dict[str, str]]) -> str:
         """Hyperlink, chart and image relationships, in the order they were made."""
-        xml = ""
+        xml: list[str] = []
         for rid, rel in rels.items():
             if rel["type"] == "hyperlink":
-                xml += (
+                xml.append(
                     f'<Relationship Id="{rid}" Type="http://schemas.openxmlformats.org/'
                     'officeDocument/2006/relationships/hyperlink" Target="'
                     + xml_attr(rel["target"])
                     + '" TargetMode="External"/>'
                 )
             elif rel["type"] == "chart":
-                xml += (
+                xml.append(
                     f'<Relationship Id="{rid}" Type="http://schemas.openxmlformats.org/'
                     'officeDocument/2006/relationships/chart" Target="'
                     + xml_attr(rel["target"])
                     + '"/>'
                 )
             else:
-                xml += (
+                xml.append(
                     f'<Relationship Id="{rid}" Type="http://schemas.openxmlformats.org/'
                     'officeDocument/2006/relationships/image" Target="'
                     + xml_attr(rel["target"])
                     + '"/>'
                 )
-        return xml
+        return "".join(xml)
 
     def _build_document_xml(self, doc: dict[str, Any]) -> str:
         section = self._template.section if self._template is not None else None
@@ -1125,7 +1125,7 @@ class DocxWriter:
                 self._even_and_odd = True
 
         seen: dict[str, set[str]] = {}
-        body = ""
+        body: list[str] = []
         last = len(stretches) - 1
         for k, stretch in enumerate(stretches):
             references = self._section_references(k, own[k], kinds[k], title_pg[k], seen, section)
@@ -1148,10 +1148,10 @@ class DocxWriter:
                 + "</w:sectPr>"
             )
             if k < last:
-                body += bodies[k] + "<w:p><w:pPr>" + _SECTION_PARAGRAPH + sect_pr + "</w:pPr></w:p>"
+                body.append(bodies[k] + "<w:p><w:pPr>" + _SECTION_PARAGRAPH + sect_pr + "</w:pPr></w:p>")
             else:
                 # A last section with nothing in it still needs a paragraph to be a page.
-                body += ("<w:p/>" if k > 0 and bodies[k] == "" else bodies[k]) + sect_pr
+                body.append(("<w:p/>" if k > 0 and bodies[k] == "" else bodies[k]) + sect_pr)
 
         # The page colour is the document's first child, before the body. Word and
         # LibreOffice show it only when settings carry w:displayBackgroundShape, so a
@@ -1174,7 +1174,7 @@ class DocxWriter:
             + f' xmlns:pic="{NS_PIC}">'
             + (f'<w:background w:color="{background}"/>' if background is not None else "")
             + "<w:body>"
-            + body
+            + "".join(body)
             + "</w:body>"
             + "</w:document>"
         )
@@ -1357,13 +1357,13 @@ class DocxWriter:
         `w:fldSimple` rendered its number in the paragraph's default size and
         colour in LibreOffice).
         """
-        out = ""
+        out: list[str] = []
         for piece in Schema.split_field_tokens(text):
             if isinstance(piece, dict):
-                out += self._field_runs(piece, "<w:r>" + r_pr)
+                out.append(self._field_runs(piece, "<w:r>" + r_pr))
             else:
-                out += f'<w:r>{r_pr}<w:t xml:space="preserve">{xml_text(piece)}</w:t></w:r>'
-        return out
+                out.append(f'<w:r>{r_pr}<w:t xml:space="preserve">{xml_text(piece)}</w:t></w:r>')
+        return "".join(out)
 
     def _field_runs(self, field: dict[str, str], open_run: str, cached: str | None = None) -> str:
         """One field token as a complex field, every piece opened with
@@ -1499,7 +1499,7 @@ class DocxWriter:
                 "</w:footnote>"
             )
 
-        xml = (
+        xml = [
             xml_declaration()
             + "<w:footnotes"
             + f' xmlns:w="{NS_W}"'
@@ -1509,15 +1509,15 @@ class DocxWriter:
             + f' xmlns:pic="{NS_PIC}">'
             + separator("separator", -1, "separator")
             + separator("continuationSeparator", 0, "continuationSeparator")
-        )
+        ]
         for footnote_id, content in self._footnotes.items():
-            xml += f'<w:footnote w:id="{footnote_id}">{content}</w:footnote>'
-        return xml + "</w:footnotes>"
+            xml.append(f'<w:footnote w:id="{footnote_id}">{content}</w:footnote>')
+        return "".join(xml) + "</w:footnotes>"
 
     # ─── Blocks ──────────────────────────────────────────────────────────
 
     def _render_blocks(self, blocks: Any, paragraph_style: str | None = None) -> str:
-        xml = ""
+        xml: list[str] = []
         prev_was_table = False
         for block in _iter_list(blocks):
             if not isinstance(block, dict):
@@ -1531,41 +1531,41 @@ class DocxWriter:
             # one in Word, which is data loss, not styling. Both readers
             # recognise and drop content-free paragraphs.
             if block_type == "table" and prev_was_table:
-                xml += "<w:p/>"
+                xml.append("<w:p/>")
             if block_type == "heading":
-                xml += self._render_heading(block)
+                xml.append(self._render_heading(block))
             elif block_type == "paragraph":
-                xml += self._render_paragraph(block, paragraph_style)
+                xml.append(self._render_paragraph(block, paragraph_style))
             elif block_type == "list":
-                xml += self._render_list(block)
+                xml.append(self._render_list(block))
             elif block_type == "table":
-                xml += self._render_table(block)
+                xml.append(self._render_table(block))
             elif block_type == "code":
-                xml += self._render_code(block)
+                xml.append(self._render_code(block))
             elif block_type == "quote":
-                xml += self._render_quote(block)
+                xml.append(self._render_quote(block))
             elif block_type == "image":
-                xml += self._render_image(block)
+                xml.append(self._render_image(block))
             elif block_type == "chart":
-                xml += self._render_chart(block)
+                xml.append(self._render_chart(block))
             elif block_type == "shape":
-                xml += self._render_shape(block)
+                xml.append(self._render_shape(block))
             elif block_type == "pageBreak":
-                xml += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
+                xml.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
             elif block_type == "columnBreak":
-                xml += '<w:p><w:r><w:br w:type="column"/></w:r></w:p>'
+                xml.append('<w:p><w:r><w:br w:type="column"/></w:r></w:p>')
             elif block_type == "toc":
                 # Raw markup no escaped text can contain, replaced once the body is done.
-                xml += f'<lastword:toc n="{len(self._toc_blocks)}"/>'
+                xml.append(f'<lastword:toc n="{len(self._toc_blocks)}"/>')
                 self._toc_blocks.append(_toc_levels_of(block))
             elif block_type == "hr":
-                xml += (
+                xml.append(
                     "<w:p><w:pPr><w:pBdr>"
                     '<w:bottom w:val="single" w:sz="6" w:space="1" w:color="auto"/>'
                     "</w:pBdr></w:pPr></w:p>"
                 )
             prev_was_table = block_type == "table"
-        return xml
+        return "".join(xml)
 
     def _render_heading(self, block: dict[str, Any]) -> str:
         raw = _nn(block.get("level"), 1)
@@ -1606,10 +1606,10 @@ class DocxWriter:
         entries = [entry for entry in self._toc_headings if entry[0] <= levels]
         if not entries:
             return "<w:p>" + begin + end + "</w:p>"
-        xml = ""
+        xml: list[str] = []
         for i, (level, text, name) in enumerate(entries):
             indent = (level - 1) * 240
-            xml += (
+            xml.append(
                 '<w:p><w:pPr><w:spacing w:after="60"/>'
                 + (f'<w:ind w:left="{indent}"/>' if indent > 0 else "")
                 + "</w:pPr>"
@@ -1618,7 +1618,7 @@ class DocxWriter:
                 + (end if i == len(entries) - 1 else "")
                 + "</w:p>"
             )
-        return xml
+        return "".join(xml)
 
     def _render_paragraph(self, block: dict[str, Any], style_override: str | None = None) -> str:
         return (
@@ -1640,12 +1640,12 @@ class DocxWriter:
         return self._render_list_items(block.get("items") or [], num_id, 0)
 
     def _render_list_items(self, items: Any, num_id: int, ilvl: int) -> str:
-        xml = ""
+        xml: list[str] = []
         lvl = min(ilvl, 5)
         for item in _iter_list(items):
             if not isinstance(item, dict):
                 continue
-            xml += (
+            xml.append(
                 '<w:p><w:pPr><w:pStyle w:val="ListParagraph"/>'
                 f'<w:numPr><w:ilvl w:val="{lvl}"/><w:numId w:val="{num_id}"/></w:numPr>'
                 + self._mark_revision_xml(item)
@@ -1655,8 +1655,8 @@ class DocxWriter:
             )
             children = item.get("children")
             if php_truthy(children) and isinstance(children, list):
-                xml += self._render_list_items(children, num_id, ilvl + 1)
-        return xml
+                xml.append(self._render_list_items(children, num_id, ilvl + 1))
+        return "".join(xml)
 
     def _render_table(self, block: dict[str, Any]) -> str:
         rows = [row for row in _iter_list(block.get("rows")) if isinstance(row, dict)]
@@ -1699,23 +1699,23 @@ class DocxWriter:
             "tblCellMar", padding if isinstance(padding, dict) else DEFAULT_CELL_MARGINS_PT
         )
 
-        xml = f"<w:tbl><w:tblPr>{tbl_pr}</w:tblPr><w:tblGrid>"
-        xml += "".join(f'<w:gridCol w:w="{w}"/>' for w in grid)
-        xml += "</w:tblGrid>"
+        xml = [f"<w:tbl><w:tblPr>{tbl_pr}</w:tblPr><w:tblGrid>"]
+        xml.append("".join(f'<w:gridCol w:w="{w}"/>' for w in grid))
+        xml.append("</w:tblGrid>")
 
         for r, line in enumerate(laid):
             is_header = php_truthy(rows[r].get("header"))
-            xml += "<w:tr>"
+            xml.append("<w:tr>")
             if is_header:
-                xml += "<w:trPr><w:tblHeader/></w:trPr>"
+                xml.append("<w:trPr><w:tblHeader/></w:trPr>")
             col = 0
             for slot in line:
                 span = slot["span"]
                 width = sum(grid[i] for i in range(col, min(col + span, len(grid))))
                 col += span
-                xml += "<w:tc>" + self._tc_pr_xml(slot, width, is_header) + "</w:tc>"
-            xml += "</w:tr>"
-        return xml + "</w:tbl>"
+                xml.append("<w:tc>" + self._tc_pr_xml(slot, width, is_header) + "</w:tc>")
+            xml.append("</w:tr>")
+        return "".join(xml) + "</w:tbl>"
 
     def _tc_pr_xml(self, slot: dict[str, Any], width: int, is_header: bool) -> str:
         """Cell properties, in CT_TcPr order.
@@ -1794,20 +1794,20 @@ class DocxWriter:
             else SDT_TAG_CODE
         )
 
-        body = ""
+        body: list[str] = []
         for line in lines:
             run = (
                 ""
                 if line == ""
                 else '<w:r><w:t xml:space="preserve">' + xml_text(line) + "</w:t></w:r>"
             )
-            body += f'<w:p><w:pPr><w:pStyle w:val="CodeBlock"/></w:pPr>{run}</w:p>'
+            body.append(f'<w:p><w:pPr><w:pStyle w:val="CodeBlock"/></w:pPr>{run}</w:p>')
 
         return (
             '<w:sdt><w:sdtPr><w:alias w:val="Code"/><w:tag w:val="'
             + xml_attr(tag)
             + '"/></w:sdtPr>'
-            + f"<w:sdtContent>{body}</w:sdtContent></w:sdt>"
+            + "<w:sdtContent>" + "".join(body) + "</w:sdtContent></w:sdt>"
         )
 
     def _render_quote(self, block: dict[str, Any]) -> str:
@@ -2045,7 +2045,7 @@ class DocxWriter:
 
     def _render_runs(self, runs: Any, marked: bool = False) -> str:
         """Runs as XML. `marked`: the comments' range markers are already placed."""
-        xml = ""
+        xml: list[str] = []
         run_list = [run for run in _iter_list(runs) if isinstance(run, dict)]
         if not marked and not self._in_band and not self._in_footnote:
             run_list = self._comments.marks(run_list)  # range markers, body only
@@ -2053,7 +2053,7 @@ class DocxWriter:
             return self._render_revised_runs(run_list)
         for run in run_list:
             if comments_part.RAW in run:
-                xml += run[comments_part.RAW]
+                xml.append(run[comments_part.RAW])
                 continue
             if "footnote" in run:
                 # The mark only: a footnote run carries no text, so no link
@@ -2062,11 +2062,11 @@ class DocxWriter:
                 if isinstance(run.get("text"), str) and run["text"] != "":
                     # Its comments' markers are already placed.
                     plain = {k: v for k, v in run.items() if k not in ("footnote", "comments")}
-                    xml += self._render_runs([plain])
-                xml += self._render_footnote_run(run)
+                    xml.append(self._render_runs([plain]))
+                xml.append(self._render_footnote_run(run))
                 continue
-            xml += self._render_one_run(run, _link_of(run), False)
-        return xml
+            xml.append(self._render_one_run(run, _link_of(run), False))
+        return "".join(xml)
 
     def _render_one_run(self, run: dict[str, Any], link: str | None, deleted: bool) -> str:
         """One run with no revision element around it: a comment's marker, a footnote mark,
@@ -2177,13 +2177,13 @@ class DocxWriter:
 
     def _departures(self, group: list[dict[str, Any]]) -> str:
         """The runs of one insertion (or moved-here passage), its deleted ones in their own elements."""
-        xml = ""
+        xml: list[str] = []
         k = 0
         while k < len(group):
             rev = _revision_of(group[k])
             kind, entry = rev.departure_kind, rev.departure
             if kind is None or entry is None or comments_part.RAW in group[k]:
-                xml += self._render_one_run(group[k], None, False)
+                xml.append(self._render_one_run(group[k], None, False))
                 k += 1
                 continue
 
@@ -2193,11 +2193,11 @@ class DocxWriter:
 
             stop = max(k + 1, _span(group, k, same))
             tag = _REVISION_TAGS[kind]
-            xml += f"<w:{tag}{self._revision_attrs(entry)}>"
-            xml += "".join(self._render_one_run(run, None, True) for run in group[k:stop])
-            xml += f"</w:{tag}>"
+            xml.append(f"<w:{tag}{self._revision_attrs(entry)}>")
+            xml.append("".join(self._render_one_run(run, None, True) for run in group[k:stop]))
+            xml.append(f"</w:{tag}>")
             k = stop
-        return xml
+        return "".join(xml)
 
     def _move_range_start(self, kind: str, entry: dict[str, Any]) -> str:
         key = _move_key(kind, entry)
@@ -2470,14 +2470,14 @@ class DocxWriter:
         # RULING PENDING: documents.md §1.2 rules for Node's
         # <w:multiLevelType w:val="hybridMultilevel"/>, which Word itself
         # writes. The shipped PHP engine omits it and this port follows it.
-        xml = xml_declaration()
-        xml += f'<w:numbering xmlns:w="{NS_W}">'
+        xml = [xml_declaration()]
+        xml.append(f'<w:numbering xmlns:w="{NS_W}">')
 
         # Abstract 0: bullets, 6 indent levels.
-        xml += '<w:abstractNum w:abstractNumId="0">'
+        xml.append('<w:abstractNum w:abstractNumId="0">')
         for lvl in range(6):
             indent = 720 * (lvl + 1)
-            xml += (
+            xml.append(
                 f'<w:lvl w:ilvl="{lvl}">'
                 '<w:start w:val="1"/>'
                 '<w:numFmt w:val="bullet"/>'
@@ -2486,13 +2486,13 @@ class DocxWriter:
                 f'<w:pPr><w:ind w:left="{indent}" w:hanging="360"/></w:pPr>'
                 "</w:lvl>"
             )
-        xml += "</w:abstractNum>"
+        xml.append("</w:abstractNum>")
 
         # Abstract 1: decimal, 6 indent levels.
-        xml += '<w:abstractNum w:abstractNumId="1">'
+        xml.append('<w:abstractNum w:abstractNumId="1">')
         for lvl in range(6):
             indent = 720 * (lvl + 1)
-            xml += (
+            xml.append(
                 f'<w:lvl w:ilvl="{lvl}">'
                 '<w:start w:val="1"/>'
                 '<w:numFmt w:val="decimal"/>'
@@ -2501,15 +2501,15 @@ class DocxWriter:
                 f'<w:pPr><w:ind w:left="{indent}" w:hanging="360"/></w:pPr>'
                 "</w:lvl>"
             )
-        xml += "</w:abstractNum>"
+        xml.append("</w:abstractNum>")
 
         # Instance 1: shared bullet list. Instances 2..N+1: one per ordered list
         # in the document, so each restarts its numbering at 1.
-        xml += '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>'
+        xml.append('<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>')
         for i in range(self._ordered_list_count):
-            xml += f'<w:num w:numId="{2 + i}"><w:abstractNumId w:val="1"/></w:num>'
-        xml += "</w:numbering>"
-        return xml
+            xml.append(f'<w:num w:numId="{2 + i}"><w:abstractNumId w:val="1"/></w:num>')
+        xml.append("</w:numbering>")
+        return "".join(xml)
 
 
 def _zip_parts(parts: list[tuple[str, bytes]]) -> bytes:
@@ -2534,13 +2534,13 @@ def _zip_parts(parts: list[tuple[str, bytes]]) -> bytes:
 
 def _run_body(text: str, tag: str = "t") -> str:
     """Run text as w:t pieces (w:delText in a deletion), a line break as w:br."""
-    body = ""
+    body: list[str] = []
     for i, part in enumerate(text.replace("\r\n", "\n").split("\n")):
         if i > 0:
-            body += "<w:br/>"
+            body.append("<w:br/>")
         if part != "":
-            body += f'<w:{tag} xml:space="preserve">' + xml_text(part) + f"</w:{tag}>"
-    return body or f'<w:{tag} xml:space="preserve"></w:{tag}>'
+            body.append(f'<w:{tag} xml:space="preserve">' + xml_text(part) + f"</w:{tag}>")
+    return "".join(body) or f'<w:{tag} xml:space="preserve"></w:{tag}>'
 
 
 def _page_spec(stretch: dict[str, Any]) -> dict[str, Any]:

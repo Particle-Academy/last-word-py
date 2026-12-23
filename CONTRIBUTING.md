@@ -96,6 +96,11 @@ faithfully. `helpers/xml.py` mirrors PHP's `Helpers\Xml` exactly:
 `text()` escapes `& " < >` (ENT_COMPAT — **not** the apostrophe), `attr()` adds
 `'` → `&apos;` (XML1, not HTML's `&#039;`).
 
+**Text of any length is collected in a list and joined once.** Adding to a string copies
+it when it is long, so a `+=` for each block, run, row or line takes time with the square
+of their number. `+=` is for the few pieces of one element's properties. `test_cost.py`
+stops a writer that forgets.
+
 **Never call the builtin `round()`.** Python's is banker's rounding, PHP's is
 half away from zero — `round(0.5)` is `0` here and `1` there. Image extents and
 the read-back `widthPx`/`heightPx` both round, so the builtin is a one-pixel

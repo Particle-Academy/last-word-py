@@ -80,17 +80,17 @@ def workbook_parts(spec: dict[str, Any], number_format: str | None) -> list[tupl
     rows = _row_count(spec)
     styled = ' s="1"' if number_format is not None else ""
 
-    sheet = '<row r="1">'
+    sheet = ['<row r="1">']
     for i, series in enumerate(spec["series"]):
-        sheet += _string_cell(column(i + 1) + "1", series["name"])
-    sheet += "</row>"
+        sheet.append(_string_cell(column(i + 1) + "1", series["name"]))
+    sheet.append("</row>")
     for r in range(rows):
         row_number = r + 2
-        sheet += f'<row r="{row_number}">' + _string_cell(f"A{row_number}", _category(spec, r))
+        sheet.append(f'<row r="{row_number}">' + _string_cell(f"A{row_number}", _category(spec, r)))
         for i, series in enumerate(spec["series"]):
             if r < len(series["values"]):
-                sheet += f'<c r="{column(i + 1)}{row_number}"{styled}><v>{num(series["values"][r])}</v></c>'
-        sheet += "</row>"
+                sheet.append(f'<c r="{column(i + 1)}{row_number}"{styled}><v>{num(series["values"][r])}</v></c>')
+        sheet.append("</row>")
 
     num_fmts = (
         '<numFmts count="1"><numFmt numFmtId="164" formatCode="' + xml_attr(number_format) + '"/></numFmts>'
@@ -139,7 +139,7 @@ def workbook_parts(spec: dict[str, Any], number_format: str | None) -> list[tupl
         ),
         (
             "xl/worksheets/sheet1.xml",
-            xml_declaration() + '<worksheet xmlns="' + NS_SHEET + '"><sheetData>' + sheet + "</sheetData></worksheet>",
+            xml_declaration() + '<worksheet xmlns="' + NS_SHEET + '"><sheetData>' + "".join(sheet) + "</sheetData></worksheet>",
         ),
         (
             "xl/styles.xml",
@@ -161,20 +161,20 @@ def workbook_parts(spec: dict[str, Any], number_format: str | None) -> list[tupl
 
 
 def _bar_chart(spec: dict[str, Any], number_format: str | None) -> str:
-    sers = ""
+    sers: list[str] = []
     for idx, series in enumerate(spec["series"]):
-        d_pts = ""
+        d_pts: list[str] = []
         for i, color in series["pointColors"].items():
-            d_pts += (
+            d_pts.append(
                 f'<c:dPt><c:idx val="{i}"/><c:invertIfNegative val="0"/><c:bubble3D val="0"/>'
                 + "<c:spPr>" + _solid(color) + "</c:spPr></c:dPt>"
             )
-        sers += (
+        sers.append(
             f'<c:ser><c:idx val="{idx}"/><c:order val="{idx}"/>'
             + _series_name(series, idx)
             + "<c:spPr>" + _solid(series["color"]) + "</c:spPr>"
             + '<c:invertIfNegative val="0"/>'
-            + d_pts
+            + "".join(d_pts)
             # outEnd is not a legal position on a stacked bar: Word refuses the file.
             + _data_labels(series, "ctr" if spec["stacked"] else "outEnd", number_format)
             + _category_ref(spec)
@@ -187,7 +187,7 @@ def _bar_chart(spec: dict[str, Any], number_format: str | None) -> str:
         + '<c:barDir val="' + ("bar" if spec["horizontal"] else "col") + '"/>'
         + '<c:grouping val="' + ("stacked" if spec["stacked"] else "clustered") + '"/>'
         + '<c:varyColors val="0"/>'
-        + sers
+        + "".join(sers)
         + '<c:gapWidth val="150"/>'
         + ('<c:overlap val="100"/>' if spec["stacked"] else "")
         + f'<c:axId val="{CAT_AX}"/><c:axId val="{VAL_AX}"/>'
@@ -197,17 +197,17 @@ def _bar_chart(spec: dict[str, Any], number_format: str | None) -> str:
 
 
 def _line_chart(spec: dict[str, Any], number_format: str | None) -> str:
-    sers = ""
+    sers: list[str] = []
     for idx, series in enumerate(spec["series"]):
-        d_pts = ""
+        d_pts: list[str] = []
         for i, color in series["pointColors"].items():
-            d_pts += f'<c:dPt><c:idx val="{i}"/>' + _marker(color) + '<c:bubble3D val="0"/></c:dPt>'
-        sers += (
+            d_pts.append(f'<c:dPt><c:idx val="{i}"/>' + _marker(color) + '<c:bubble3D val="0"/></c:dPt>')
+        sers.append(
             f'<c:ser><c:idx val="{idx}"/><c:order val="{idx}"/>'
             + _series_name(series, idx)
             + '<c:spPr><a:ln w="28575" cap="rnd">' + _solid(series["color"]) + "<a:round/></a:ln></c:spPr>"
             + _marker(series["color"])
-            + d_pts
+            + "".join(d_pts)
             + _data_labels(series, "t", number_format)
             + _category_ref(spec)
             + _value_ref(spec, series, idx, number_format)
@@ -219,7 +219,7 @@ def _line_chart(spec: dict[str, Any], number_format: str | None) -> str:
         "<c:lineChart>"
         + '<c:grouping val="standard"/>'
         + '<c:varyColors val="0"/>'
-        + sers
+        + "".join(sers)
         + '<c:marker val="1"/>'
         + f'<c:axId val="{CAT_AX}"/><c:axId val="{VAL_AX}"/>'
         + "</c:lineChart>"
@@ -229,10 +229,10 @@ def _line_chart(spec: dict[str, Any], number_format: str | None) -> str:
 
 def _pie_chart(spec: dict[str, Any], number_format: str | None) -> str:
     series = spec["series"][0]
-    d_pts = ""
+    d_pts: list[str] = []
     for i, color in series["pointColors"].items():
         # A white hairline between slices, as Word draws them.
-        d_pts += (
+        d_pts.append(
             f'<c:dPt><c:idx val="{i}"/><c:bubble3D val="0"/>'
             + "<c:spPr>" + _solid(color) + '<a:ln w="12700">' + _solid("FFFFFF") + "</a:ln></c:spPr></c:dPt>"
         )
@@ -242,7 +242,7 @@ def _pie_chart(spec: dict[str, Any], number_format: str | None) -> str:
         + '<c:varyColors val="1"/>'
         + '<c:ser><c:idx val="0"/><c:order val="0"/>'
         + _series_name(series, 0)
-        + d_pts
+        + "".join(d_pts)
         + _data_labels(series, "bestFit", number_format)
         + _category_ref(spec)
         + _value_ref(spec, series, 0, number_format)

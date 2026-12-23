@@ -230,6 +230,25 @@ def test_the_size_of_a_picture_is_read_once() -> None:
     within(one_long_jpeg_often, 20)
 
 
+def one_picture_drawn_very_often() -> None:
+    image = {"type": "image", "src": url(bitmap(0, 8000)), "widthPx": 9, "heightPx": 9}
+    raw = last_word.to_bytes({"blocks": [image] * 60_000})
+    assert part(raw, "word/document.xml").count("<w:drawing>") == 60_000
+
+
+def test_writing_drawings_takes_time_in_proportion_to_their_number() -> None:
+    within(one_picture_drawn_very_often, 25)
+
+
+def very_many_tables() -> None:
+    cell = {"blocks": [{"type": "paragraph", "runs": [{"text": "a cell of a few words"}]}]}
+    DocxWriter().to_bytes({"blocks": [{"type": "table", "rows": [{"cells": [cell]}]}] * 60_000})
+
+
+def test_writing_tables_takes_time_in_proportion_to_their_number() -> None:
+    within(very_many_tables, 25)
+
+
 # ---------------- fields, tables, text ----------------
 
 

@@ -130,18 +130,18 @@ class CommentsPart:
         return "".join(xml) + "</w:comments>"
 
     def extended_xml(self) -> str:
-        xml = (
+        xml = [
             xml_declaration()
             + '<w15:commentsEx xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml" '
             'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="w15">'
-        )
+        ]
         for n, comment in enumerate(self._comments):
             # A comment's last paragraph's w14:paraId: its w:id + 1, eight hex digits.
             to = self._thread_of.get(comment["id"])
             parent = f' w15:paraIdParent="{self._w_id[to] + 1:08X}"' if to is not None else ""
             done = "1" if comment.get("done") is True else "0"
-            xml += f'<w15:commentEx w15:paraId="{n + 1:08X}"{parent} w15:done="{done}"/>'
-        return xml + "</w15:commentsEx>"
+            xml.append(f'<w15:commentEx w15:paraId="{n + 1:08X}"{parent} w15:done="{done}"/>')
+        return "".join(xml) + "</w15:commentsEx>"
 
 
 def _ids(run: dict[str, Any]) -> list[str]:
