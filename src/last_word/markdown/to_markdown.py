@@ -74,6 +74,10 @@ class ToMarkdown:
             return self._image(block)
         if block_type == "chart":
             return self._chart(block)
+        if block_type == "shape":
+            # Markdown has no shapes: a text box's blocks stand on their own.
+            inner = [self._block(child) for child in _iter_list(block.get("blocks")) if isinstance(child, dict)]
+            return "\n\n".join(md for md in inner if md) or None
         if block_type == "pageBreak":
             return "<!-- pagebreak -->"
         if block_type == "hr":

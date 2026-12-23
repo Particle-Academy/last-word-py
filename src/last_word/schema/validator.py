@@ -35,7 +35,7 @@ from ..helpers.php import (
     php_str,
 )
 from ..writer import template_section
-from . import comments, revisions, run_walk
+from . import comments, revisions, run_walk, shapes
 from .schema import Schema
 
 _HEX6 = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -490,6 +490,10 @@ class Validator:
             _validate_inherited_columns(stretch, doc, errors)
         self._validate_blocks(doc["blocks"], "blocks", errors)
         _validate_bookmarks(doc, errors)
+        drawn = len(shapes.all_shapes(doc["blocks"]))
+        if drawn > shapes.MAX_SHAPES:
+            message = f"a document holds at most {shapes.MAX_SHAPES} shapes and text boxes (found {drawn})"
+            errors.append(_error("blocks", message, "shape_count_exceeded"))
         # Tracked changes: every revision a run or a paragraph carries, across the document.
         errors.extend(revisions.validate(doc))
 
@@ -650,11 +654,36 @@ class Validator:
             _validate_chart(block, path, errors)
         elif block_type == "pageBreak":
             self._validate_page_break(block, path, errors)
+        elif block_type == "shape":
+            self._validate_shape(block, path, errors)
         elif block_type == "columnBreak":
             self._validate_column_break(path, errors)
         elif block_type == "toc":
             self._validate_toc(block, path, errors)
         # hr carries nothing to check.
+
+    def _validate_shape(self, block: dict[str, Any], path: str, errors: list[dict[str, str]]) -> None:
+        """A shape or text box: its own keys, then its blocks under the body's rules less
+        what a text box refuses. In a header, footer or footnote it is refused by type
+        there, and one inside a text box is `shape_nested`."""
+        if self._context in ("band", "footnote"):
+            return
+        if self._context == "textbox":
+            errors.append(_error(path, "a text box cannot hold another shape or text box; put it beside this one", "shape_nested"))
+            return
+        errors.extend(shapes.validate_own(block, path))
+        blocks = block.get("blocks")
+        if not isinstance(blocks, list):
+            return
+        outer, self._context = self._context, "textbox"
+        try:
+            for i, child in enumerate(blocks):
+                if isinstance(child, dict) and child.get("type") in shapes.TEXTBOX_REFUSED_TYPES:
+                    continue  # refused below
+                self._validate_block(child, f"{path}.blocks[{i}]", errors)
+        finally:
+            self._context = outer
+        errors.extend(shapes.validate_content(blocks, f"{path}.blocks"))
 
     def _validate_toc(self, block: dict, path: str, errors: list[dict[str, str]]) -> None:
         """A table of contents: `levels` 1-6 when present, and only at the top level of
@@ -1019,6 +1048,8 @@ class Validator:
         `Schema.FOOTNOTE_REFUSED_TYPES` at any depth.
         """
         at = f"{run_path}.footnote"
+        if self._context == "textbox":
+            return  # refused with the text box's content
         if self._context == "band":
             errors.append(_error(at, "a header or footer cannot hold a footnote"))
             return

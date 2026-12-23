@@ -248,29 +248,7 @@ def test_the_loader_enforces_the_repositorys_own_invariants(tmp_path) -> None:
 # doc-model/shared rows this port is KNOWN to fail, with why. A ratchet both
 # ways: a new failure fails, and a row listed here that starts passing fails
 # too, so the list cannot rot into a permanent excuse.
-_SHAPES_GAP = "no shape block or anchor in this port yet (PHP 0.22.0)"
-DOC_MODEL_KNOWN_GAPS: dict[str, str] = {
-    "0005-block-types": "no shape in this port yet (PHP 0.22.0)",
-    **dict.fromkeys(
-        (
-            "0017-shape",
-            "0018-anchor",
-            "0019-anchor-horizontal",
-            "0020-anchor-vertical",
-            "0021-shape-outline",
-            "0107-anchor-wrap",
-            "0108-anchor-horizontal-offset",
-            "0109-anchor-vertical-offset",
-            "0110-anchor-horizontal-relative-to",
-            "0111-anchor-vertical-relative-to",
-            "0112-anchor-horizontal-align",
-            "0113-anchor-vertical-align",
-            "0114-shape-width-px",
-            "0115-shape-height-px",
-        ),
-        _SHAPES_GAP,
-    ),
-}
+DOC_MODEL_KNOWN_GAPS: dict[str, str] = {}
 
 
 def _lw_schema_def(schema: dict, name: str) -> dict:

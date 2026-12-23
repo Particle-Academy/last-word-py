@@ -38,7 +38,9 @@ from ..helpers.php import (
     php_truthy,
 )
 from ..helpers.chart import label as chart_label
-from . import comments, revisions, run_walk
+from . import anchor as anchors
+from . import comments, revisions, run_walk, shapes
+from ._numbers import finite
 from .schema import Schema
 from .validator import _HEX6, _IMAGE_SRC, Validator, is_meta_object
 
@@ -75,6 +77,10 @@ class Repairer:
             out["blocks"] = []
             self._note("blocks", 'defaulted missing/invalid "blocks" to []')
 
+        # Shapes kept so far: past the cap a shape becomes its text.
+        self._shapes = 0
+        # Footnote text a text box cannot hold, on its way to follow the box.
+        self._box_spill: list[dict[str, Any]] = []
         out["blocks"] = self._repair_blocks(out["blocks"], "blocks")
         out = comments.repair(out, self._notes)
         out = revisions.repair(out, self._notes)  # only what is safe to fix
@@ -333,10 +339,154 @@ class Repairer:
     def _repair_blocks(self, blocks: Any, path: str) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         for i, block in enumerate(blocks):
+            if isinstance(block, dict) and block.get("type") == "shape":
+                out.extend(self._repair_shape(block, f"{path}[{i}]"))
+                continue
             repaired = self._repair_block(block, f"{path}[{i}]")
             if repaired is not None:
                 out.append(repaired)
         return out
+
+    def _repair_shape(self, block: dict[str, Any], path: str) -> list[dict[str, Any]]:
+        """A shape or text box: its own keys made valid, its blocks repaired under a text
+        box's rules, and whatever the model cannot hold in it put after it. Never drops
+        text: where no shape may go the shape becomes its blocks, and what a box is too
+        small for follows it. Mirrors PHP `Repairer::repairShape()`."""
+        block = dict(block)
+        at = f"{path}.blocks"
+        blocks: Any = block.pop("blocks", None) if block.get("blocks") is None else block["blocks"]
+        if isinstance(blocks, str):
+            blocks = [{"type": "paragraph", "runs": [{"text": blocks}]}] if blocks else []
+            self._note(at, "coerced a text box's text to a paragraph block")
+        elif isinstance(blocks, dict):
+            if blocks:
+                self._note(at, "coerced a single block to a list of blocks")
+            blocks = [blocks] if blocks else []
+        elif not isinstance(blocks, list):
+            if blocks is not None or "blocks" in block:
+                self._note(at, "dropped text box blocks that are not a list")
+            blocks = None
+        if blocks is None:
+            block.pop("blocks", None)
+        else:
+            block["blocks"] = blocks
+
+        if self._context != "body" or self._shapes >= shapes.MAX_SHAPES:
+            why = {
+                "textbox": "inside a text box with its text: text boxes do not nest",
+                "band": "with its text: a header or footer cannot hold a shape",
+                "footnote": "with its text: a footnote cannot hold a shape",
+            }.get(self._context, f"with its text: a document holds at most {shapes.MAX_SHAPES} shapes")
+            self._note(path, f"replaced a shape {why}")
+            return self._repair_blocks(shapes.flatten(block), path)
+        self._shapes += 1
+        self._repair_shape_keys(block, path)
+        if "blocks" not in block:
+            return [block]
+
+        outer, self._context = self._context, "textbox"
+        spill, self._box_spill = self._box_spill, []
+        try:
+            inner = self._drop_refused(self._repair_blocks(block["blocks"], at), at)
+        finally:
+            self._context = outer
+            footnotes, self._box_spill = self._box_spill, spill
+        if revisions.present({"blocks": inner}):
+            inner = revisions.accepted_blocks(inner)
+            self._note(at, "accepted the tracked changes in a text box: it carries none")
+        block["blocks"], over = shapes.fit(inner)
+        if over:
+            self._note(
+                at,
+                f"moved {len(over)} block{'' if len(over) == 1 else 's'} after the text box: it holds at most "
+                f"{shapes.MAX_BOX_BLOCKS} blocks and {shapes.MAX_BOX_TEXT} characters",
+            )
+        return [block, *over, *footnotes]
+
+    def _repair_shape_keys(self, block: dict[str, Any], path: str) -> None:
+        """A shape's own keys, each one the model cannot use made the nearest it can. Edits
+        `block`, which is already this repair's own copy."""
+        if "geometry" in block and block["geometry"] not in shapes.GEOMETRIES:
+            del block["geometry"]
+            self._note(f"{path}.geometry", "set the geometry to rect: it must be one of the preset geometries")
+        is_line = block.get("geometry") in shapes.LINES
+        if is_line and "blocks" in block:
+            del block["geometry"]
+            is_line = False
+            self._note(f"{path}.geometry", "made the line a rect: a line holds no text, and this one had blocks")
+        for dim, default in (("widthPx", shapes.DEFAULT_WIDTH_PX), ("heightPx", shapes.DEFAULT_HEIGHT_PX)):
+            value: Any = block.get(dim)
+            if isinstance(value, str) and is_numeric(value):
+                value = php_float(value)
+                self._note(f"{path}.{dim}", f"coerced {dim} to a number")
+            number = finite(value)
+            if number is None or number < 0:
+                self._note(f"{path}.{dim}", f"set {dim} to {default}: it must be a number of px, 0 or more")
+                value = default
+            elif number > shapes.MAX_EXTENT_PX:
+                self._note(f"{path}.{dim}", f"clamped {dim} to {shapes.MAX_EXTENT_PX}")
+                value = shapes.MAX_EXTENT_PX
+            elif number == 0 and not is_line:
+                self._note(f"{path}.{dim}", f"set {dim} to {default}: only a line may be 0 across")
+                value = default
+            block[dim] = value
+        if block["widthPx"] == 0 and block["heightPx"] == 0:
+            block["widthPx"] = shapes.DEFAULT_WIDTH_PX
+            self._note(f"{path}.widthPx", f"set widthPx to {shapes.DEFAULT_WIDTH_PX}: a line needs a length")
+        if "fill" in block and not shapes.is_hex(block["fill"]):
+            del block["fill"]
+            self._note(f"{path}.fill", "dropped a fill that is not #RRGGBB: no fill")
+        if "outline" in block:
+            if anchors.is_object(block["outline"]):
+                block["outline"] = self._repair_outline(block["outline"] or {}, f"{path}.outline")
+            else:
+                del block["outline"]
+                self._note(f"{path}.outline", "dropped an outline that is not an object: the default outline")
+        for flag in ("flipH", "flipV"):
+            if flag in block and not isinstance(block[flag], bool):
+                del block[flag]
+                self._note(f"{path}.{flag}", f"dropped a {flag} that is not a boolean")
+        if "alt" in block and not isinstance(block["alt"], str):
+            if is_scalar(block["alt"]):
+                block["alt"] = php_str(block["alt"])
+                self._note(f"{path}.alt", "coerced alt to a string")
+            else:
+                del block["alt"]
+                self._note(f"{path}.alt", "dropped an alt that is not a string")
+        if "verticalAlign" in block and (block["verticalAlign"] not in shapes.VERTICAL_ALIGNS or "blocks" not in block):
+            del block["verticalAlign"]
+            self._note(f"{path}.verticalAlign", "dropped verticalAlign: it is top, middle or bottom, on a text box")
+        if "anchor" in block:
+            anchor = anchors.repair(block["anchor"], f"{path}.anchor", self._notes)
+            if anchor is None:
+                del block["anchor"]
+            else:
+                block["anchor"] = anchor
+
+    def _repair_outline(self, outline: dict[str, Any], path: str) -> dict[str, Any]:
+        fixed: dict[str, Any] = {}
+        for key, value in outline.items():
+            if key == "color":
+                ok = shapes.is_hex(value)
+            elif key == "width":
+                number = finite(value)
+                ok = number is not None and number > 0
+                if ok and number > shapes.MAX_OUTLINE_WIDTH:  # type: ignore[operator]
+                    value = shapes.MAX_OUTLINE_WIDTH
+            elif key == "style":
+                ok = value in shapes.OUTLINE_STYLES
+            elif key in ("headEnd", "tailEnd"):
+                ok = value in shapes.LINE_ENDS
+            else:
+                continue  # counted below, never named
+            if ok:
+                fixed[key] = value
+            else:
+                self._note(f"{path}.{key}", f"dropped an invalid outline {key}")
+        unknown = anchors.unknown_keys(outline, shapes.OUTLINE_KEYS)
+        if unknown > 0:
+            self._note(path, f"dropped {unknown} unknown outline key{anchors.plural(unknown)}")
+        return fixed
 
     def _repair_block(self, block: Any, path: str) -> dict[str, Any] | None:
         """None means: drop the block."""
@@ -747,6 +897,17 @@ class Repairer:
             out.append(run)
             self._note(f"{path}.text", "moved text typed on a footnote mark into a run of its own before it")
 
+        if self._context == "textbox":
+            # A text box holds no footnote: its text follows the box instead.
+            self._context = "body"
+            try:
+                moved = self._repair_footnote_run({"text": "", "footnote": note}, path)
+            finally:
+                self._context = "textbox"
+            for kept in moved:
+                self._box_spill.extend(kept["footnote"]["blocks"])
+                self._note(f"{path}.footnote", "moved a footnote's text after the text box: a text box cannot hold a footnote")
+            return out
         if self._context != "body":
             self._note(
                 f"{path}.footnote",
@@ -784,15 +945,17 @@ class Repairer:
         return out
 
     def _drop_refused(self, blocks: list[dict[str, Any]], path: str) -> list[dict[str, Any]]:
-        """Blocks without what a footnote, or a header or footer, cannot hold (by the
-        context they are in), at any depth, each drop noted.
+        """Blocks without what a footnote, a header or footer, or a text box cannot hold
+        (by the context they are in), at any depth, each drop noted.
 
-        See `Schema.FOOTNOTE_REFUSED_TYPES` and `Schema.BAND_REFUSED_TYPES`. Builds
-        new containers rather than editing the ones it is given.
+        See `Schema.FOOTNOTE_REFUSED_TYPES`, `Schema.BAND_REFUSED_TYPES` and
+        `shapes.TEXTBOX_REFUSED_TYPES`. Builds new containers rather than editing the
+        ones it is given.
         """
-        in_band = self._context == "band"
-        refused = Schema.BAND_REFUSED_TYPES if in_band else Schema.FOOTNOTE_REFUSED_TYPES
-        holder = "a header or footer" if in_band else "a footnote"
+        refused, holder = {
+            "band": (Schema.BAND_REFUSED_TYPES, "a header or footer"),
+            "textbox": (shapes.TEXTBOX_REFUSED_TYPES, "a text box"),
+        }.get(self._context, (Schema.FOOTNOTE_REFUSED_TYPES, "a footnote"))
         out: list[dict[str, Any]] = []
         for i, block in enumerate(blocks):
             at = f"{path}[{i}]"

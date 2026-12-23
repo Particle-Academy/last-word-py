@@ -37,6 +37,7 @@ from .reader.docx_reader import DocxReader
 from .reader.odt_reader import OdtReader
 from .reader.rtf_reader import RtfReader
 from .schema import comments, revisions, run_walk
+from .schema import shapes as shape_rules
 from .schema.repairer import Repairer
 from .schema.schema import Schema
 from .schema.validator import Validator
@@ -387,6 +388,9 @@ def describe(doc: dict[str, Any]) -> str:
                 f"Page {kind}: {len(band_blocks)} blocks" + (f" ({', '.join(f'{n} {t}' for t, n in kinds.items())})" if kinds else "")
             )
 
+    drawn = shape_rules.describe(blocks)
+    if drawn is not None:
+        lines.append(drawn)
     review = comments.describe(doc)
     if review is not None:
         lines.append(review)

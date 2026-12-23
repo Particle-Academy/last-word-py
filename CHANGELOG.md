@@ -32,6 +32,8 @@ minor.
 - **`trackedChanges` on what `read()` returns**, `{"present": True, "insertions", "deletions", "moves", "formatChanges"}`, when a .docx holds any; absent otherwise. Writing such a document back erases the pending changes unless it was read with `preserve_tracked_changes=True`.
 - **`read(raw, refuse_tracked_changes=True)`** raises `TrackedChangesRefused` (a `RuntimeError`, with the counts) for a .docx that holds tracked changes. Both options work on `from_bytes()` too, and cannot be combined.
 
+- **Text boxes and shapes** (PHP 0.22.0). A `shape` block, `{"type": "shape", "geometry": "roundRect", "widthPx": 240, "heightPx": 96, "fill": "#FFF4D6", "outline": {"color": "#B7791F", "width": 1}, "blocks": [...]}`, is one of 40 preset shapes; with `blocks` it is a text box holding the body's own blocks. Written as the DrawingML shape Word 2010 and later reads. It is inline, or floats beside the text with an `anchor`: `{"horizontal": {"relativeTo": "margin", "align": "right"}, "vertical": {"relativeTo": "paragraph", "offset": 0}, "wrap": "square"}`, offsets in points. `read()` gives both back, from Word's DrawingML and from VML. Every refusal carries a `code` (`shape_nested`, `anchor_offset_invalid`, ...), `validate_and_repair()` never drops a box's text, and `describe()` adds a `Shapes:` line. Limits: 1,000 shapes in a document, 500 blocks and 32,768 characters in one text box. A document without shapes writes the same bytes. See AGENTS.md "Text boxes and shapes".
+
 ### Changed
 
 - **`validate()` lists `title` and `meta` errors before `defaultFont`, `defaultSize` and `page` ones**, the order PHP has always used. Only the order of the list changes. **Consumer action:** none, unless you compared the list positionally.
@@ -60,6 +62,8 @@ minor.
 
 - **`read()` returns a file's review comments** as `comments`, on the document and on the runs they are about, where it used to drop them. Runs either side of a comment's edge are no longer merged. **To do:** if writing a read document back must not carry the review along, remove `comments` from the document and from every run first.
 
+- **BREAKING: `read()` returns `shape` blocks for a .docx file's text boxes and shapes**, where it used to drop them in silence, their text included. What the model cannot hold is counted in `unrepresented` (`format-approximated`, `layout-not-preserved`, `shape`, `nested-block`). **To do:** if you switch on block types, accept `shape`; if you only want the text, put each shape's `blocks` in its place. A file read before lost its text box text, so read the original again.
+
 ### Fixed
 
 - **A number no integer can hold no longer stops a read.** A page size, column count or font size such as `1e999` in a `.docx` or `.odt` raised `OverflowError` out of `read()`; it now saturates, as PHP's `(int)` does. The same went for a heading level of `Infinity` in `validate()` and `"1e999"` in `validate_and_repair()`. Only ASCII digits count as numbers now, as in PHP. **Consumer action:** none.
@@ -69,6 +73,8 @@ minor.
 
 - **`read()` no longer returns moved text twice.** A tracked move's source (`w:moveFrom`) is dropped, as accepting it does; before, the passage appeared where it left and where it arrived. **To do:** nothing, unless you removed the duplicates yourself.
 - **`read()` joins a paragraph whose mark was deleted to the next one**, as Word's Accept All does, instead of keeping two paragraphs. The joined paragraph has the following one's properties. **To do:** nothing, unless you relied on the paragraph count of a file with tracked deletions.
+
+- **`mc:AlternateContent` reads one branch, and never drops its text.** In a paragraph both the choice and its fallback were read, so the text appeared twice; in a run, between paragraphs and in a header it was lost. `read()` now takes the choice it understands, else the fallback, and reads markup it can do neither with as its text, reported as `shape`. **To do:** nothing, unless you removed the duplicates yourself.
 
 ### Security
 

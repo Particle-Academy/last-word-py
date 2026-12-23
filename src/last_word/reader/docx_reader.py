@@ -61,11 +61,12 @@ from ..archive.source_archive import SourceArchive
 from ..helpers.chart import DEFAULT_ASPECT
 from ..helpers.php import is_numeric, php_float, php_int, php_int_round, php_round, php_trim
 from ..exceptions import TrackedChangesRefused
-from ..schema import revisions
+from ..schema import revisions, shapes
 from ..schema.schema import Schema
 from ..writer import template_section
 from ..writer.docx_writer import SDT_TAG_CODE, SDT_TAG_QUOTE, split_columns
-from . import chart_reader
+from ..writer.shape_xml import inner_twips
+from . import chart_reader, shape_reader
 from .docx_comments import DocxComments
 
 #: w:highlight named colors -> hex.
@@ -134,6 +135,12 @@ TABLE_EDGES = ("top", "left", "bottom", "right", "insideH", "insideV")
 #: Complex fields nested deeper than this are counted, not tracked: the stack is walked
 #: for every piece of text.
 _MAX_FIELD_DEPTH = 32
+
+#: The deepest `mc:AlternateContent` read as markup inside a paragraph or a run. Past it the
+#: markup is read as its text.
+_MAX_MC_DEPTH = 8
+
+_NS_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 #: How many tables of contents the reader looks for the end of: each look may walk the document.
 _MAX_TOC_SCANS = 20
@@ -488,6 +495,19 @@ class DocxReader:
         self._footnote_cache: dict[str, list[dict[str, Any]]] = {}
         # True while a footnote's blocks are read: a reference inside one is ignored.
         self._in_footnote = False
+        self._reset_shapes()
+
+    def _reset_shapes(self) -> None:
+        # True while a text box's blocks are read.
+        self._in_text_box = False
+        # Shapes read into the model so far: past the cap a shape is read as its text.
+        self._shape_count = 0
+        # How deep the `mc:AlternateContent` being read is nested, in paragraphs and runs.
+        self._mc_depth = 0
+        # Where a shape report goes: `/blocks`, or the header or footer being read.
+        self._shape_where = "/blocks"
+        # The blocks of footnotes a text box referenced, to follow the box.
+        self._box_spill: list[dict[str, Any]] = []
 
     def _reset_revisions(self) -> None:
         # The insertion (or moved-here passage) and the deletion (or moved-away one) a run
@@ -516,6 +536,7 @@ class DocxReader:
         self._toc_count = 0
         self._toc_scans = 0
         self._reset_revisions()
+        self._reset_shapes()
         document_xml = self._open_archive(data)
         if self._refuse_tracked_changes and any(self._tracked.values()):
             raise TrackedChangesRefused(*self._tracked.values())
@@ -793,6 +814,16 @@ class DocxReader:
                 segments.append("")
             elif name in ("hyperlink", "smartTag"):
                 stack.extend(list(child)[::-1])
+            elif name == "AlternateContent":
+                # One branch, never both; one the reader cannot choose is read as its first
+                # choice, and reported; an empty one loses nothing.
+                branch = shape_reader.branch(child)
+                if branch is None:
+                    branch = _first_child_by_name(child, "Choice")
+                    if branch is not None:
+                        self._note_once(f"/page/{key}", "shape")
+                if branch is not None:
+                    stack.extend(list(branch)[::-1])
 
         if len(segments) == 1:
             jc = _w_attr(_first_child_by_name(_first_child_by_name(p, "pPr"), "jc"), "val") or ""
@@ -823,11 +854,13 @@ class DocxReader:
         is dropped: it means nothing in a running header. PHP `parseBlocksBand()`."""
         rels, self._rels = self._rels, self._band_rels.get(name, {})
         self._in_band = True
+        self._shape_where = f"/page/{key}"
         try:
             blocks = self._parse_block_container(root)
         finally:
             self._rels = rels
             self._in_band = False
+            self._shape_where = "/blocks"
         blocks, kept, charts = _band_blocks_only(blocks)
         self._note_band(key, max(0, pictures - kept - charts), 0, charts)
         return {"blocks": blocks} if blocks else None
@@ -1056,8 +1089,9 @@ class DocxReader:
         return doc["blocks"]
 
     def _preserving(self) -> bool:
-        """Whether revisions are read into the model here: asked for, and not in a header or footer."""
-        return self._preserve_tracked_changes and not self._in_band
+        """Whether revisions are read into the model here: asked for, and not in a header,
+        a footer or a text box."""
+        return self._preserve_tracked_changes and not self._in_band and not self._in_text_box
 
     def _revision_entry(self, el: ET.Element) -> dict[str, Any]:
         """A revision entry from an element's attributes: a temporary id, the author cleaned
@@ -1359,6 +1393,11 @@ class DocxReader:
                 flush_all()
                 blocks.extend(self._parse_tagged_sdt(node, depth))
                 continue
+            if name == "AlternateContent":
+                # A choice the reader does not understand, with no fallback: its text.
+                flush_all()
+                blocks.extend(self._text_of_markup(node))
+                continue
             if name != "p":
                 continue  # unknown body-level construct -- skip
 
@@ -1562,6 +1601,14 @@ class DocxReader:
                     stack.append(iter(list(content)))
             elif name == "customXml":
                 stack.append(iter(list(node)))
+            elif name == "AlternateContent":
+                # No depth cap between blocks: the part's nesting limit already bounds this
+                # walk, and a cap here would drop the paragraphs under it.
+                branch = shape_reader.branch(node)
+                if branch is None:
+                    out.append(node)  # read as its text
+                else:
+                    stack.append(iter(list(branch)))
             # sectPr, bookmarkStart, proofErr, altChunk, … -- skipped
         return out
 
@@ -1675,7 +1722,7 @@ class DocxReader:
             "fieldsOff": fields_off,
         }
         revision = self._paragraph_revision(p_pr, style)
-        if not self._preserve_tracked_changes and not self._in_band and _mark_deleted(p_pr):
+        if not self._preserve_tracked_changes and not self._in_band and not self._in_text_box and _mark_deleted(p_pr):
             # The default read accepts a deleted paragraph mark too: carried this far, then
             # joined to the next paragraph once the document is read.
             revision = {"delete": {"id": "accepted", "author": revisions.UNKNOWN_AUTHOR}}
@@ -1769,7 +1816,7 @@ class DocxReader:
                 stack.append((iter(list(node)), current_link, [], field_run))
             elif name in ("bookmarkStart", "bookmarkEnd"):
                 # Body bookmarks only, as markers `_resolve_bookmarks()` turns back into runs.
-                if self._in_band or self._in_footnote:
+                if self._in_band or self._in_footnote or self._in_text_box:
                     continue
                 bookmark_id = _w_attr(node, "id") or ""
                 if name == "bookmarkEnd":
@@ -1796,11 +1843,103 @@ class DocxReader:
                     self._move_range(node)
             elif name in _SKIPPED_INLINE:
                 continue
+            elif name == "AlternateContent":
+                # One branch, never both: the fallback is the same content again.
+                branch = shape_reader.branch(node) if self._mc_depth < _MAX_MC_DEPTH else None
+                if branch is None:
+                    state["images"].extend(self._text_of_markup(node))
+                else:
+                    self._mc_depth += 1
+                    stack.append((iter(list(branch)), current_link, out, self._leave_branch))
             else:
                 # ins, moveTo, fldSimple, smartTag, sdt(run-level), … -- descend.
                 stack.append((iter(list(node)), current_link, out, None))
 
         return runs
+
+    def _leave_branch(self, _: Any) -> None:
+        self._mc_depth -= 1
+
+    def _run_children(self, r: ET.Element, state: dict[str, Any], depth: int = 0) -> list[ET.Element]:
+        """A run's children as the reader takes them: each `mc:AlternateContent` replaced by
+        the children of the one branch it reads, nested ones too. Past `_MAX_MC_DEPTH` the
+        markup is read as its text, into `images`."""
+        out: list[ET.Element] = []
+        for node in r:
+            if _local(node.tag) != "AlternateContent":
+                out.append(node)
+                continue
+            branch = shape_reader.branch(node) if self._mc_depth + depth < _MAX_MC_DEPTH else None
+            if branch is None:
+                state["images"].extend(self._text_of_markup(node))
+            else:
+                out.extend(self._run_children(branch, state, depth + 1))
+        return out
+
+    def _text_of_markup(self, alternate: ET.Element) -> list[dict[str, Any]]:
+        """Markup the reader will not interpret, as the text in it: one paragraph per `w:p`
+        that holds text, in document order, from one branch only (the fallback when there is
+        one). Reported as a `shape` the model did not keep, unless it holds nothing at all."""
+        if len(alternate) > 0:
+            self._note_once(self._shape_where, "shape")
+        texts: dict[int, str] = {}
+        stack: list[tuple[ET.Element, int]] = [(alternate, 0)]
+        while stack:
+            node, paragraph = stack.pop()
+            if _local(node.tag) == "AlternateContent":
+                fallbacks = [child for child in node if _local(child.tag) == "Fallback"]
+                stack.extend((child, paragraph) for child in fallbacks[-1:] or list(node)[:1])
+                continue
+            if node.tag == _NS_W + "t":
+                texts[paragraph] = texts.get(paragraph, "") + _text_content(node)
+                continue
+            if node.tag == _NS_W + "p":
+                paragraph = id(node)
+            stack.extend((child, paragraph) for child in reversed(node))
+        return [{"type": "paragraph", "runs": [{"text": text}]} for text in texts.values() if text != ""]
+
+    def _read_shape(self, shape: dict[str, Any], content: ET.Element | None, notes: list[str]) -> list[dict[str, Any]]:
+        """A shape the reader met, as the blocks it becomes where it is: the shape (its text
+        box read as blocks), then whatever its box could not hold. Where the model holds no
+        shape -- inside another text box, in a footnote, past the cap -- it is its text
+        alone, and reported. PHP `readShape()`."""
+        holds = not self._in_text_box and not self._in_footnote and self._shape_count < shapes.MAX_SHAPES
+        blocks = self._read_text_box(content, shape) if content is not None else []
+        if not holds:
+            self._note_once(self._shape_where, "shape")
+            return blocks
+        self._shape_count += 1
+        for kind in dict.fromkeys(notes):
+            self._note_once(self._shape_where, kind)
+        spill, self._box_spill = self._box_spill, []
+        if content is not None:
+            if shape.get("geometry") in shapes.LINES:
+                # A line holds no text: a box that does.
+                del shape["geometry"]
+                self._note_once(self._shape_where, "format-approximated")
+            shape["blocks"], over = shapes.fit(blocks)
+            if over:
+                self._note_once(self._shape_where, "layout-not-preserved")  # what the box could not hold follows it
+            spill = [*over, *spill]
+        return [shape, *spill]
+
+    def _read_text_box(self, content: ET.Element, shape: dict[str, Any]) -> list[dict[str, Any]]:
+        """A text box's `w:txbxContent` as blocks: a story of its own, its tables against the
+        box's inner width, with no bookmark, comment, footnote or tracked change kept in it
+        (a tracked change is accepted). A shape inside it is read as its text."""
+        saved = self._in_text_box, self._content_width, self._rev_arrival, self._rev_departure, self._run_format
+        if self._preserve_tracked_changes and not self._in_text_box:
+            # Accepted: a text box carries none.
+            counted = {_NS_W + name for name in (*_REVISION_KINDS, "moveFrom", "moveTo")}
+            self._rev_unkept += sum(1 for el in content.iter() if el.tag in counted)
+        self._in_text_box = True
+        self._content_width = inner_twips(shape)
+        self._rev_arrival = self._rev_departure = self._run_format = None
+        try:
+            blocks = self._parse_block_container(content)
+        finally:
+            self._in_text_box, self._content_width, self._rev_arrival, self._rev_departure, self._run_format = saved
+        return shapes.flatten_list(blocks)
 
     def _accept_bookmark(self, name: str) -> bool:
         """Whether a body bookmark of this name is read: a name the model takes (Word's
@@ -1842,7 +1981,7 @@ class DocxReader:
                 out.append(self._run_from(text, props, link, r))
                 text = ""
 
-        for node in list(r):
+        for node in self._run_children(r, state):
             name = _local(node.tag)
             if self._in_band and name in ("fldChar", "instrText"):
                 text += self._band_field(node, state)
@@ -1878,6 +2017,16 @@ class DocxReader:
             elif name == "footnoteRef":
                 # A footnote's own number, inside footnotes.xml: Word draws it.
                 state["afterMark"] = True
+            elif name == "footnoteReference" and self._in_text_box:
+                # A text box holds no footnote: its text goes after the box.
+                self._in_text_box = False
+                try:
+                    note = self._footnote_run(_w_attr(node, "id") or "")
+                finally:
+                    self._in_text_box = True
+                if note is not None:
+                    self._box_spill.extend(note["footnote"]["blocks"])
+                    self._note_once(self._shape_where, "nested-block")
             elif name == "footnoteReference":
                 note = self._footnote_run(_w_attr(node, "id") or "")
                 if note is not None:
@@ -1886,13 +2035,15 @@ class DocxReader:
                     out.append(self._with_revision({**note, "comments": ids} if ids is not None else note, False))
             elif name == "commentReference":
                 # A point comment: one whose range kept no text, or had none.
-                ids = self._comments.point_at(node) if self._comments is not None else None
+                ids = self._comments.point_at(node) if self._comments is not None and not self._in_text_box else None
                 if ids is not None:
                     flush()
                     out.append({"text": "", "comments": ids})
             elif name == "br":
                 if deleted and _w_attr(node, "type") in ("page", "column"):
                     self._rev_unkept += 1  # a deleted page or column break: not made live
+                elif _w_attr(node, "type") == "page" and self._in_text_box:
+                    self._note_once(self._shape_where, "layout-not-preserved")  # a text box has no pages to break
                 elif _w_attr(node, "type") == "page":
                     state["pageBreak"] = True
                 elif _w_attr(node, "type") == "column":
@@ -1908,7 +2059,20 @@ class DocxReader:
                 text += "\t"
             elif name == "drawing" and deleted:
                 self._rev_unkept += 1  # a deleted picture: not made live
+            elif name == "pict":
+                vml = None if self._in_band else shape_reader.vml(node)
+                if vml is not None and deleted:
+                    self._rev_unkept += 1
+                elif vml is not None:
+                    state["images"].extend(self._read_shape(*shape_reader.from_vml(vml)))
             elif name == "drawing":
+                wsp = None if self._in_band else shape_reader.wsp(node)
+                if wsp is not None:
+                    state["images"].extend(self._read_shape(*shape_reader.from_wsp(*wsp)))
+                    continue
+                if self._in_text_box and self._parse_chart_drawing(node) is not None:
+                    self._note_once(self._shape_where, "chart")  # a text box holds no chart
+                    continue
                 image = self._parse_drawing(node)
                 if image is not None:
                     leads = self._in_band and not state["seenText"] and text == ""
@@ -1922,7 +2086,7 @@ class DocxReader:
 
     def _comment_ids(self, r: ET.Element) -> list[str] | None:
         """The comments a body run read from `r` is in the range of."""
-        if self._comments is None or self._in_band or self._in_footnote:
+        if self._comments is None or self._in_band or self._in_footnote or self._in_text_box:
             return None
         return self._comments.ids_for(r)
 

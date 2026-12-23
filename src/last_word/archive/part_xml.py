@@ -25,6 +25,11 @@ from xml.etree import ElementTree as ET
 #: The deepest element nesting read, the root counting as 1. PHP and Node refuse at the same depth.
 MAX_DEPTH = 257
 
+#: The attribute an `mc:Choice` carries beside its own `Requires`: the namespaces those
+#: prefixes name there, a tuple, None for a prefix nothing declares. ElementTree drops
+#: prefixes, so nothing after the parse could tell. No XML attribute can have this name.
+REQUIRED_NAMESPACES = "\0requires"
+
 
 class _Refused(Exception):
     """A doctype declaration reached the parser."""
@@ -38,11 +43,21 @@ class _RefusingBuilder(ET.TreeBuilder):
     def __init__(self) -> None:
         super().__init__()
         self._depth = 0
+        self._namespaces: dict[str, list[str]] = {}
+
+    def start_ns(self, prefix: str, uri: str) -> None:
+        self._namespaces.setdefault(prefix, []).append(uri)
+
+    def end_ns(self, prefix: str) -> None:
+        self._namespaces[prefix].pop()
 
     def start(self, tag: Any, attrs: dict[Any, Any]) -> ET.Element:
         self._depth += 1
         if self._depth > MAX_DEPTH:
             raise _TooDeep
+        if "Requires" in attrs and tag.endswith("Choice"):
+            named = (self._namespaces.get(prefix) for prefix in attrs["Requires"].split())
+            attrs[REQUIRED_NAMESPACES] = tuple(uris[-1] if uris else None for uris in named)
         return super().start(tag, attrs)
 
     def end(self, tag: Any) -> ET.Element:

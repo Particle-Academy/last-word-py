@@ -157,6 +157,40 @@ class ColumnBreakBlock(TypedDict):
     type: Literal["columnBreak"]
 
 
+class AnchorAxis(TypedDict, total=False):
+    """Measured from `relativeTo`'s top-left corner: `offset` in points, or `align`, never both."""
+
+    relativeTo: str
+    offset: float
+    align: str
+
+
+class Anchor(TypedDict, total=False):
+    """Where a floating drawing sits and how text flows round it."""
+
+    horizontal: AnchorAxis
+    vertical: AnchorAxis
+    wrap: Literal["square", "tight", "through", "topAndBottom", "behind", "inFront"]
+    allowOverlap: bool
+
+
+class ShapeBlock(TypedDict):
+    """A shape, or a text box when it has `blocks`. The geometries are in `json_schema()`."""
+
+    type: Literal["shape"]
+    widthPx: float
+    heightPx: float
+    geometry: NotRequired[str]
+    fill: NotRequired[str]
+    outline: NotRequired[dict[str, Any]]
+    flipH: NotRequired[bool]
+    flipV: NotRequired[bool]
+    anchor: NotRequired[Anchor]
+    verticalAlign: NotRequired[Literal["top", "middle", "bottom"]]
+    alt: NotRequired[str]
+    blocks: NotRequired[list["Block"]]
+
+
 class HrBlock(TypedDict, total=False):
     type: Literal["hr"]
 
@@ -174,6 +208,7 @@ Block = (
     | HrBlock
     | TocBlock
     | ColumnBreakBlock
+    | ShapeBlock
 )
 
 
@@ -251,6 +286,8 @@ class WriteResult(TypedDict):
 
 __all__ = [
     "Alignment",
+    "Anchor",
+    "AnchorAxis",
     "Block",
     "ChartBlock",
     "CodeBlock",
@@ -269,6 +306,7 @@ __all__ = [
     "QuoteBlock",
     "RepairResult",
     "Run",
+    "ShapeBlock",
     "TableBlock",
     "TableCell",
     "TableRow",

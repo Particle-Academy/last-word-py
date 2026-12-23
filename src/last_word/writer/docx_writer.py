@@ -76,9 +76,9 @@ from ..helpers.php import (
     php_trim,
     php_truthy,
 )
-from ..schema import revisions, run_walk
+from ..schema import revisions, run_walk, shapes
 from ..schema.schema import Schema
-from . import chart_part, comments_part
+from . import chart_part, comments_part, shape_xml
 from ..helpers.xml import attr as xml_attr
 from ..helpers.xml import declaration as xml_declaration
 from ..helpers.xml import text as xml_text
@@ -100,6 +100,9 @@ EMU_PER_TWIP = 635
 #: A chart's drawing id is offset from the images' so the two can never collide;
 #: Word treats a repeated wp:docPr id as a damaged document. Shared with PHP.
 CHART_DOCPR_BASE = 10000
+
+#: ...and shapes and text boxes above the charts (at most `shapes.MAX_SHAPES`).
+SHAPE_DOCPR_BASE = 20000
 
 #: Max image width: 6.5in (letter width minus 1in margins) in EMU.
 MAX_IMAGE_WIDTH_EMU = 5943600
@@ -616,6 +619,10 @@ class DocxWriter:
         # Whether this document needs word/settings.xml.
         self._has_settings = False
         self._comments = comments_part.CommentsPart({})
+        # Shapes written so far: each one's name, and its stacking order when it floats.
+        self._shape_counter = 0
+        # True while a text box's blocks render.
+        self._in_text_box = False
         # The last tracked change's `w:id`, and each move's run count, runs written so far
         # and range id, by (kind, name).
         self._revision_id = 0
@@ -662,6 +669,8 @@ class DocxWriter:
         self._footnote_rel_counter = 0
         self._in_footnote = False
         self._in_band = False
+        self._shape_counter = 0
+        self._in_text_box = False
         self._band_rels = {}
         self._comments = comments_part.CommentsPart(doc)
         self._start_revisions(doc)
@@ -1360,6 +1369,8 @@ class DocxWriter:
                 xml += self._render_image(block)
             elif block_type == "chart":
                 xml += self._render_chart(block)
+            elif block_type == "shape":
+                xml += self._render_shape(block)
             elif block_type == "pageBreak":
                 xml += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
             elif block_type == "columnBreak":
@@ -1386,7 +1397,8 @@ class DocxWriter:
         # pane and no table of contents.
         runs = self._render_runs(block.get("runs") or [])
         text = php_trim(_plain_run_text(block.get("runs")))
-        if level <= self._toc_levels and text != "" and not self._in_band and not self._in_footnote:
+        in_story = self._in_band or self._in_footnote or self._in_text_box
+        if level <= self._toc_levels and text != "" and not in_story:
             name = f"_Toc{len(self._toc_headings) + 1}"
             self._toc_headings.append((level, text, name))
             runs = self._bookmarked(name, runs)
@@ -1730,6 +1742,29 @@ class DocxWriter:
             "</wp:inline>"
             "</w:drawing></w:r></w:p>"
         )
+
+    def _render_shape(self, block: dict[str, Any]) -> str:
+        """A shape or text box, in its own paragraph: inline, or floating from that
+        paragraph when it has an anchor. A text box's blocks are laid out against the box's
+        inner width. Validation keeps a shape out of a header, a footer, a footnote and
+        another text box; unvalidated, one in a text box is written as its text."""
+        if self._in_text_box:
+            return self._render_blocks(shapes.flatten(block))
+        self._shape_counter += 1
+        n = self._shape_counter
+        content = None
+        if isinstance(block.get("blocks"), list) or block.get("blocks") == {}:
+            width, self._content_width = self._content_width, shape_xml.inner_twips(block)
+            self._in_text_box = True
+            try:
+                content = self._render_blocks(block["blocks"])
+            finally:
+                self._in_text_box = False
+                self._content_width = width
+            # CT_TxbxContent needs a block, and Word wants a paragraph last, as in a cell.
+            if not content.endswith("</w:p>"):
+                content += "<w:p/>"
+        return "<w:p><w:r>" + shape_xml.drawing(block, content, SHAPE_DOCPR_BASE + n, n) + "</w:r></w:p>"
 
     def _chart_extents(self, block: dict[str, Any]) -> tuple[int, int]:
         """A chart's extents in EMU. Mirrors PHP `chartExtents()`.

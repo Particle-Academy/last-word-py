@@ -41,6 +41,7 @@ class Schema:
         "hr",
         "toc",
         "columnBreak",
+        "shape",
     )
 
     ALIGNMENTS: tuple[str, ...] = ("left", "center", "right", "justify")
@@ -286,7 +287,8 @@ class Schema:
         §1.2 makes this the reconciled answer and moves Node to it, so this is
         the side to be on.)
         """
-        from . import comments, revisions  # after Schema exists: their rules walk runs with it
+        # After Schema exists: their rules walk runs with it.
+        from . import anchor, comments, revisions, shapes
 
         hex_color: dict[str, Any] = {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"}
         points: dict[str, Any] = {"type": "number", "description": "Points."}
@@ -805,6 +807,7 @@ class Schema:
                 ),
                 "properties": {"type": {"const": "columnBreak"}},
             },
+            "shape": shapes.json_schema({"$ref": "#/$defs/block"}),
         }
 
         return {
@@ -1013,6 +1016,7 @@ class Schema:
                     },
                 },
                 "block": {"oneOf": list(blocks.values())},
+                "anchor": anchor.json_schema(),
             },
         }
 

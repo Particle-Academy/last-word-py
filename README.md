@@ -66,6 +66,7 @@ unions — exactly what an agent emits:
 | columnBreak | `{"type": "columnBreak"}` (top level, in a stretch with columns) |
 | toc | `{"type": "toc", "levels"?: 1-6}` — a table of contents, top level only |
 | hr | `{"type": "hr"}` |
+| shape | `{"type": "shape", "widthPx", "heightPx", "geometry"?, "fill"?, "outline"?, "anchor"?, "blocks"?, "verticalAlign"?, "alt"?}` — a shape, or a text box when it has `blocks`; floats beside the text with an `anchor` ([AGENTS.md](AGENTS.md#text-boxes-and-shapes)) |
 
 A `Run` is an inline span: `{"text", "bold"?, "italic"?, "underline"?,
 "strike"?, "code"?, "link"?, "color"?, "highlight"?}` (colors are `#RRGGBB`).
