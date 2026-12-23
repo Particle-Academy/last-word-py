@@ -57,6 +57,10 @@ minor.
 
 ### Changed
 
+- **The writer stores each distinct picture once**, however many places show it, in the body, a footnote, a header or a footer. The file is smaller and shows the same. A document that shows no picture twice writes the same bytes. **Consumer action:** none, unless you count the files under `word/media/`.
+
+- **The 32 MiB limit on header and footer images counts each distinct image once.** The same logo in every header used to count at each. **Consumer action:** none.
+
 - **`validate()` lists `title` and `meta` errors before `defaultFont`, `defaultSize` and `page` ones**, the order PHP has always used. Only the order of the list changes. **Consumer action:** none, unless you compared the list positionally.
 
 - **The shared fixtures are pinned to fancy-conformance 0.64.0** (was 0.45.0). Test-only. **Consumer action:** none.
@@ -81,7 +85,7 @@ minor.
 - **BREAKING: a link to `"#name"` must name a bookmark in the document.** `validate()` used to accept any string, and the file then pointed at nothing. Now it is refused, and `read()` returns such a link as plain text, counted in `unrepresented` as kind `link`, from `.docx`, `.odt`, `.rtf` and `.doc` alike. **To do:** put `"bookmark": "name"` on the run to jump to, or let `validate_and_repair()` drop the link.
 - **BREAKING: `read()` returns body fields and tables of contents as such.** A PAGE, NUMPAGES, DATE, AUTHOR ... field in body text is a run with `field`, where it used to be merged into the text around it, and a TOC is one `toc` block, where it used to be its cached entries as paragraphs. Bookmarks appear on runs. **To do:** if you compare or join runs, expect a paragraph with a field to have more of them; if you switch on block types, accept `toc`.
 
-- **`read()` returns a file's review comments** as `comments`, on the document and on the runs they are about, where it used to drop them. Runs either side of a comment's edge are no longer merged. **To do:** if writing a read document back must not carry the review along, remove `comments` from the document and from every run first.
+- **`read()` returns a file's review comments** as `comments`, on the document and on the runs they are about, where it used to drop them. Runs either side of a comment's edge are no longer merged. **To do:** if writing a read document back must not carry the review along, remove `comments` from the document and from every run first. A comment that sits only on a picture, on code or on the document's title has no run to carry it, so it is dropped and counted in `unrepresented` (`comment`, at `/comments`).
 
 - **BREAKING: `read()` returns `shape` blocks for a .docx file's text boxes and shapes**, where it used to drop them in silence, their text included. What the model cannot hold is counted in `unrepresented` (`format-approximated`, `layout-not-preserved`, `shape`, `nested-block`). **To do:** if you switch on block types, accept `shape`; if you only want the text, put each shape's `blocks` in its place. A file read before lost its text box text, so read the original again.
 
@@ -100,7 +104,9 @@ minor.
 
 - **BREAKING: `validate()` refuses blocks nested deeper than a file can hold** (`nesting_too_deep`). The quotes (2 each), tables (3) and text boxes (9) around a block may add up to 240: 120 quotes, or 80 tables. Deeper ones were written as a file `read()` then refused. `validate_and_repair()` and `read()` replace what is deeper with what it holds, and `read()` counts it (`nested-block`). `reduce()` and `diff()` copy a document of any depth. **Consumer action:** none.
 
-- **Characters XML cannot hold no longer make a file unreadable.** U+0000 to U+001F (but for tab and line breaks), lone surrogates, U+FFFE and U+FFFF are dropped from every text and attribute as it is written. **Consumer action:** none.
+- **Characters XML cannot hold no longer make a file unreadable.** U+0000 to U+001F (but for tab and line breaks), lone surrogates, U+FFFE and U+FFFF are dropped from every text and attribute as it is written. A vertical tab or a form feed between two words becomes a space, so the words stay apart. **Consumer action:** none.
+
+- **A chart `read()` cannot model is counted.** A radar, scatter, 3-D or Word 2016 chart, or one whose part cannot be read, is in `unrepresented` as `chart`, at its place; it used to disappear without a word. **Consumer action:** none, unless you require `unrepresented` to be absent.
 
 - **A footnote mark is kept** inside a `w:fldSimple` (it stands after the field), in a paragraph that holds nothing else but a picture or a page break, and in a text box the model does not keep, whose footnotes follow its text. The mark of a footnote whose text is all deleted goes with it. **Consumer action:** none.
 
@@ -120,7 +126,7 @@ minor.
 
 - **What a file costs to read is in proportion to what it holds.** A file of a few KB could take a gigabyte of memory: text under nested elements is now read once instead of once a level, and a header many sections change to, a footnote many marks name, a chart or a picture shown many times is held once. Wide tables with merged cells and long runs of deleted paragraph marks no longer take time with the square of their number. **Consumer action:** a header, footnote or chart shown in several places may be one object in the model `read()` returns; `copy.deepcopy()` it before you change one place only (or edit with `reduce()`, which does).
 
-- **BREAKING: one document repeats at most 20 MB of headers, footers, footnotes and charts** (counted in the XML of what is repeated; the first is free). Past that a page keeps the header it has, a mark or a drawing is left out, and each is counted in `unrepresented` (`layout-not-preserved`, `structure-not-recovered`, `chart`). The 32 MiB limit on header and footer images counts every place that shows one. **Consumer action:** none; a 10 KB letterhead can still alternate 2,000 times.
+- **BREAKING: one document repeats at most 20 MB of headers, footers, footnotes and charts.** The first showing is free, and each one after it counts the size of its copy in the model, as compact JSON without image data. Past the limit a page keeps the header it has, a mark or a drawing is left out, and each is counted in `unrepresented` (`layout-not-preserved`, `structure-not-recovered`, `chart`). A header a section inherits unchanged costs nothing. The new option `read(raw, max_repeated_bytes=...)`, on `from_bytes()` too, sets another limit; anything but a whole number above 0 raises `ValueError`. **Consumer action:** none for ordinary documents, a letterhead on every page of a long one included. Raise the option if `unrepresented` shows a file you trust went past it.
 
 - **Everything a file or a model names is checked or escaped before it reaches XML:** the borders in a tracked change's old formatting face the rules any border does, the writer writes only the border styles it has, and an image's type is PNG or JPEG. **Consumer action:** none.
 

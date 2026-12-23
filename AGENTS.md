@@ -195,7 +195,8 @@ doc = {
   that uses those ids reads back as it was written. A range without an end
   closes at its reference; one that never closes is dropped, not stretched to
   the end of the document. A reference with no range is a point. Every comment
-  dropped (unanchored, outside the body, over a cap) is counted in
+  dropped (unanchored, outside the body, over a cap, or only on a picture, on
+  code or on the document's title, which carry none) is counted in
   `unrepresented` as `{where: "/comments", kind: "comment", count}`, and a text
   cut at the cap as `{where: "/comments/<n>/text", kind: "comment", count: 1}`.
 - **No timestamp is added.** `w:date` is written only when the model has a
@@ -511,12 +512,23 @@ works with any agent loop, and is the same text as the PHP and Node packages'
   structured `errors` list as `validate()`.
 - **Blocks nest only so deep** (`nesting_too_deep`): the quotes (2 each), tables
   (3) and text boxes (9) around a block may add up to 240, so 120 quotes or 80
-  tables. A file nested past 257 XML elements is refused when it is read.
+  tables. A header, a footer and a footnote each start again from 0. The limit
+  comes from the format and is not an option: `read()` and
+  `validate_and_repair()` replace what is deeper with what it holds. A file
+  nested past 257 XML elements is refused when it is read.
 - **What several places of a file show may be one object** in what `read()`
   returns: a header sections change back to, a footnote with two marks, a chart
   drawn twice. Copy it before changing one place in Python, or use `reduce()`.
 - **`read()` repeats at most 20 MB** of headers, footers, footnotes and charts
-  shown more than once; past that, copies are left out and counted.
+  shown more than once; past that, copies are left out and counted in
+  `unrepresented`. Each copy counts its size as compact JSON, image data left
+  out. `read(raw, max_repeated_bytes=50_000_000)` sets another limit.
+- **Header and footer images may be 32 MiB in all**, each distinct image counted
+  once, and 16 MiB each. The writer stores each distinct image once.
+- **A chart other than bar, line or pie does not read back.** It is counted in
+  `unrepresented` as `chart`.
+- **Control characters are not written.** A vertical tab or form feed between
+  two words becomes a space; the others are dropped.
 - **Markdown is lossy where GFM has no syntax:** underline / colour /
   highlight, paragraph alignment and image pixel sizes are dropped on
   `to_markdown` (page breaks survive, as `<!-- pagebreak -->`).

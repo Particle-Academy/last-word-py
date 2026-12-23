@@ -17,19 +17,32 @@ import re
 #: ends, half a surrogate pair, and the two noncharacters.
 _FORBIDDEN = re.compile("[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 
+#: The same without the two that part the words either side of them, a vertical tab and a form
+#: feed; and a run of those between two words.
+_FORBIDDEN_IN_WORDS = re.compile("[^\t\n\x0b\x0c\r\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+_PARTING = re.compile(r"(?<=[^ \t\n\r\x0b\x0c])[\x0b\x0c]+(?=[^ \t\n\r\x0b\x0c])")
+
+
+def allowed(s: str) -> str:
+    """Text without the characters XML cannot hold. A vertical tab or a form feed between two
+    words becomes a space, so they stay two."""
+    if "\x0b" in s or "\x0c" in s:
+        s = _PARTING.sub(" ", _FORBIDDEN_IN_WORDS.sub("", s))
+    return _FORBIDDEN.sub("", s)
+
 
 def text(s: str) -> str:
     """Escape for XML text content, less the characters XML cannot hold.
 
     This and `attr()` are the only escaping there is: one forbidden character anywhere
-    makes a whole part unreadable, so they are dropped here, whatever the caller checked.
+    makes a whole part unreadable, so they go here (`allowed()`), whatever the caller checked.
 
     Mirrors `htmlspecialchars($s, ENT_XML1 | ENT_COMPAT, 'UTF-8')`: `&`, `<`,
     `>` and `"` -- and deliberately NOT `'`, which ENT_COMPAT leaves alone.
     `&` goes first or the ampersands of the other replacements get re-escaped.
     """
     return (
-        _FORBIDDEN.sub("", s)
+        allowed(s)
         .replace("&", "&amp;")
         .replace('"', "&quot;")
         .replace("<", "&lt;")

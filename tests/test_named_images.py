@@ -54,7 +54,7 @@ def test_the_fixture_is_the_shared_one():
 def test_every_part_is_the_one_the_shared_hashes_say(name: str):
     case = SHARED["cases"][name]
     before = copy.deepcopy(case["doc"])
-    parts = _oracle.parts(last_word.to_bytes(case["doc"], images=IMAGES))
+    parts = _oracle.per_drawing(_oracle.parts(last_word.to_bytes(case["doc"], images=IMAGES)))
     assert sorted(parts) == case["partNames"]
     assert {part: hashlib.sha256(parts[part]).hexdigest() for part in case["parts"]} == case["parts"]
     assert case["doc"] == before

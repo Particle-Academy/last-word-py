@@ -54,6 +54,7 @@ Block -> OOXML mapping:
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import math
@@ -606,6 +607,9 @@ class DocxWriter:
         self._rels: dict[str, dict[str, str]] = {}
         # Media files queued for the archive, keyed by archive path.
         self._media_files: dict[str, bytes] = {}
+        # ...the part each picture was stored as, by its data URL and by its bytes.
+        self._media_of: dict[str, str] = {}
+        self._media_by_digest: dict[tuple[str, bytes], str] = {}
         self._rel_counter = 2
         self._image_counter = 0
         # Chart parts queued for the archive, in chart order (chart N is index N-1).
@@ -695,6 +699,8 @@ class DocxWriter:
         """Build the DOCX archive and return its bytes."""
         self._rels = {}
         self._media_files = {}
+        self._media_of = {}
+        self._media_by_digest = {}
         # rId1 = styles, rId2 = numbering, rId3 = the template's theme when there is one.
         themed = self._template is not None and self._template.theme is not None
         self._rel_counter = 3 if themed else 2
@@ -1774,8 +1780,25 @@ class DocxWriter:
             + "</w:sdtContent></w:sdt>"
         )
 
+    def _stored_image(self, src: str) -> tuple[str, bytes] | None:
+        """A picture's media part, named as a relationship target, and its bytes, or None for
+        an unusable `src`. Each distinct picture is decoded, held and written once, under the
+        number of the first drawing that shows it."""
+        media = self._media_of.get(src)
+        if media is None:
+            parsed = self._parse_data_url(src)
+            if parsed is None:
+                return None
+            ext, raw = parsed
+            digest = (ext, hashlib.sha256(raw).digest())
+            media = self._media_by_digest.setdefault(digest, f"media/image{self._image_counter + 1}.{ext}")
+            self._media_files.setdefault("word/" + media, raw)
+            self._media_of[src] = media
+        return media, self._media_files["word/" + media]
+
     def _render_image(self, block: dict[str, Any]) -> str:
-        parsed = self._parse_data_url(php_str(block.get("src", "")))
+        src = php_str(block.get("src", ""))
+        parsed = self._stored_image(src)
         if parsed is None:
             # RULING PENDING: documents.md §1.2 rules for the Node behaviour --
             # THROW on an unusable src, because degrading silently produces a
@@ -1789,16 +1812,13 @@ class DocxWriter:
                 + xml_text(f"[image: {alt}]")
                 + "</w:t></w:r></w:p>"
             )
-        ext, raw = parsed
-
         self._image_counter += 1
         n = self._image_counter
-        media_path = f"word/media/image{n}.{ext}"
-        self._media_files[media_path] = raw
+        media, raw = parsed
 
         self._rel_counter += 1
         rid = f"rId{self._rel_counter}"
-        self._rels[rid] = {"type": "image", "target": f"media/image{n}.{ext}"}
+        self._rels[rid] = {"type": "image", "target": media}
 
         cx, cy = self._compute_extents(block, raw)
 

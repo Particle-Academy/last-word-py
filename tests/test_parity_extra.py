@@ -29,8 +29,8 @@ pytestmark = pytest.mark.parity
 def test_emits_the_same_ooxml_parts(php_oracle, name: str) -> None:
     payload = EXTRA_DOCS[name]
 
-    php_parts = php_oracle.parts(php_oracle.php_to_bytes(payload))
-    py_parts = php_oracle.parts(to_bytes(payload))
+    php_parts = php_oracle.per_drawing(php_oracle.parts(php_oracle.php_to_bytes(payload)))
+    py_parts = php_oracle.per_drawing(php_oracle.parts(to_bytes(payload)))
 
     assert sorted(py_parts) == sorted(php_parts), "the two runtimes wrote different part sets"
 
@@ -82,12 +82,11 @@ def test_the_extra_table_actually_reaches_the_paths_it_claims(php_oracle) -> Non
     document = parts["alignments"]["word/document.xml"]
     assert document.count("<w:jc ") == 3
 
-    # Four images, four media parts, in order.
+    # Four drawings of two images: a media part each image, in order.
+    assert parts["images"]["word/document.xml"].count("<w:drawing>") == 4
     assert [p for p in sorted(parts["images"]) if p.startswith("word/media/")] == [
         "word/media/image1.png",
         "word/media/image2.jpeg",
-        "word/media/image3.png",
-        "word/media/image4.png",
     ]
 
 

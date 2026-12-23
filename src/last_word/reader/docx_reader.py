@@ -134,9 +134,10 @@ TABLE_EDGES = ("top", "left", "bottom", "right", "insideH", "insideV")
 #: for every piece of text.
 _MAX_FIELD_DEPTH = 32
 
-#: How much a document may repeat, in bytes of the XML of what is repeated: a header sections
-#: change back to, a footnote with more than one mark, a chart drawn more than once. Here they
-#: are one object, but whatever writes the model out (as JSON, as a file) writes each of them.
+#: How much a document may repeat unless the caller says otherwise, in bytes of the model as
+#: JSON (`_model_size()`): a header sections change back to, a footnote with more than one mark,
+#: a chart drawn more than once. Here they are one object, but whatever writes the model out
+#: (as JSON, as a file) writes each of them.
 MAX_REPEATED = 20_000_000
 
 #: The deepest `mc:AlternateContent` read as markup inside a paragraph or a run. Past it the
@@ -502,7 +503,13 @@ class _MoveRanges:
 class DocxReader:
     """Mirrors `LastWord\\Reader\\DocxReader`."""
 
-    def __init__(self, refuse_tracked_changes: bool = False, preserve_tracked_changes: bool = False) -> None:
+    def __init__(
+        self,
+        refuse_tracked_changes: bool = False,
+        preserve_tracked_changes: bool = False,
+        max_repeated_bytes: int = MAX_REPEATED,
+    ) -> None:
+        self._max_repeated = max_repeated_bytes
         self._refuse_tracked_changes = refuse_tracked_changes
         self._preserve_tracked_changes = preserve_tracked_changes
         # Revision markup found anywhere in the package's word parts, by kind.
@@ -521,14 +528,20 @@ class DocxReader:
         self._band_parts: dict[str, bytes] = {}
         # ...and each one's OWN relationships, which resolve its pictures and links.
         self._band_rels: dict[str, dict[str, dict[str, Any]]] = {}
-        # (part name, model key) -> the band it reads as, once; and each distinct band, so
-        # equal ones are one object and sections compare theirs by identity.
-        self._band_cache: dict[tuple[str, str], dict[str, Any] | None] = {}
+        # part name -> the band it reads as, once, None when it reads as nothing; what it
+        # could not hold, and the keys that is reported for; and each distinct band, so equal
+        # ones are one object and sections compare theirs by identity.
+        self._band_cache: dict[str, dict[str, Any] | None] = {}
+        self._band_notes: dict[str, list[dict[str, Any]]] = {}
+        self._band_noted: set[tuple[str, str]] = set()
         self._bands: dict[bytes, dict[str, Any]] = {}
         # True while a header or footer's blocks are read.
         self._in_band = False
-        # Bytes of the pictures read from headers and footers so far.
+        # The distinct pictures read from headers and footers so far, and their bytes.
+        self._band_images: set[bytes] = set()
         self._band_media_bytes = 0
+        # The charts dropped from the header or footer being read, each reported already.
+        self._band_charts_lost = 0
         # `w:evenAndOddHeaders` in word/settings.xml: even pages have their own bands.
         self._even_and_odd_headers = False
         # chart part name (without leading word/) -> XML bytes.
@@ -556,22 +569,25 @@ class DocxReader:
         # A footnote's blocks once read, by id: a footnote referenced twice is read once.
         self._footnote_cache: dict[str, list[dict[str, Any]]] = {}
         # ...and what its later references hold: one list, its tracked changes accepted.
-        self._footnote_again: dict[str, list[dict[str, Any]]] = {}
+        self._footnote_again: dict[tuple[str, bool], list[dict[str, Any]]] = {}
         # A chart part's block content and a picture's data URL, by part, once each.
         self._charts: dict[str, dict[str, Any] | None] = {}
-        # Bytes repeated so far, against `MAX_REPEATED`, and what each repeated thing weighs.
+        # Bytes repeated so far, against the read's limit, and what each repeated thing weighs.
         self._repeated = 0
         self._weights: dict[tuple[str, str], int] = {}
         # The part each header or footer key last showed.
         self._bands_shown: dict[str, str] = {}
-        # The image bytes in each header or footer read, by part and key.
-        self._band_media: dict[tuple[str, str], int] = {}
         # The footnote being read; whether that is for a text box in another footnote; and
         # the ones such a box has already placed.
         self._open_note: str | None = None
         self._in_nested_note = False
         self._nested_notes: set[str] = set()
+        # Whether the footnote being read has a box that refers to another, and the ones that
+        # do: a nested one is read without what it refers to, so theirs is a second reading.
+        self._nested_seen = False
+        self._nesting_notes: set[str] = set()
         self._pictures: dict[str, str] = {}
+        self._digests: dict[str, bytes] = {}
         self._reset_notes()
         # True while a footnote's blocks are read: a reference inside one is ignored.
         self._in_footnote = False
@@ -632,16 +648,22 @@ class DocxReader:
         self._repeated = 0
         self._weights = {}
         self._bands_shown = {}
-        self._band_media = {}
         self._open_note = None
         self._in_nested_note = False
         self._nested_notes = set()
+        self._nested_seen = False
+        self._nesting_notes = set()
         self._pictures = {}
+        self._digests = {}
         self._in_band = False
         self._band_cache = {}
+        self._band_notes = {}
+        self._band_noted = set()
         self._bands = {}
         self._reset_notes()
+        self._band_images = set()
         self._band_media_bytes = 0
+        self._band_charts_lost = 0
         self._bookmarks_seen = set()
         self._bookmark_ids = set()
         self._toc_count = 0
@@ -751,6 +773,7 @@ class DocxReader:
             # Its own reports, placed when the section's break is (`_end_section()`).
             outer = self._notes, self._noted
             self._notes, self._noted = [], {}
+            before = self._bands_shown.copy(), self._repeated
             following = self._page_of(sect_pr) or {}
             notes = self._notes
             self._notes, self._noted = outer
@@ -763,7 +786,9 @@ class DocxReader:
             dropped = _parse_columns(sect_pr)[1]
             together = section_type == "continuous" and not reshaped
             if together:
-                # On the same page: the columns change, and nothing else can.
+                # On the same page: the columns change, and nothing else can. The page goes
+                # on showing the bands it had, so nothing was repeated.
+                self._bands_shown, self._repeated = before
                 dropped += 1 if any(key != "columns" for key in change) else 0
                 kept = {key: value for key, value in current.items() if key != "columns"}
                 if "columns" in following:
@@ -861,6 +886,7 @@ class DocxReader:
                 key = variant_type + kind.capitalize()
                 target = self._section_targets.get(kind, {}).get(variant_type)
                 if target is not None and target == default:
+                    self._bands_shown.pop(key, None)
                     continue
                 variant = self._band_part_once(target, key) if target is not None else None
                 if variant is None and band is not None:
@@ -884,38 +910,30 @@ class DocxReader:
         return name
 
     def _band_part_once(self, name: str, key: str) -> dict[str, Any] | None:
-        """`_parse_band_part()`, once per part and key: sections share parts, and a part
-        they share is reported once. A change back to a part already shown repeats it: past
-        `MAX_REPEATED` the page keeps the band it has (a first page, which inherits none, has
-        none), and that is reported. PHP `bandPartOnce()`."""
+        """`_parse_band_part()`, once per part: sections and keys share parts, and what a part
+        could not hold is reported once for each key it is shown under. A change back to a part
+        already shown repeats it: past the read's limit the page keeps the band it has (a first
+        page, which inherits none, has none), and that is reported. One that is merely inherited
+        costs nothing. PHP `bandPartOnce()`."""
         inherits = key not in ("firstHeader", "firstFooter")
         shown = self._bands_shown.get(key) if inherits else None
-        if (name, key) not in self._band_cache:
-            before = self._band_media_bytes
+        if name not in self._band_cache:
+            outer = self._notes, self._noted
+            self._notes, self._noted = [], {}
             band = self._parse_band_part(name, key)
-            self._band_cache[(name, key)] = None if band is None else self._one_band(band)
-            self._band_media[(name, key)] = self._band_media_bytes - before
-        elif (
-            self._band_cache[(name, key)] is not None
-            and shown != name
-            and not self._band_repeats(name, key)
-        ):
-            self._note_once(f"/page/{key}", "layout-not-preserved")
-            return self._band_cache[(shown, key)] if shown is not None else None
+            self._band_notes[name], (self._notes, self._noted) = self._notes, outer
+            self._band_cache[name] = None if band is None else self._one_band(band)
+        else:
+            band = self._band_cache[name]
+            if band is not None and shown != name and not self._repeats(("band", name), band):
+                self._note_once(f"/page/{key}", "layout-not-preserved")
+                return self._band_cache[shown] if shown is not None else None
+        if (name, key) not in self._band_noted:
+            self._band_noted.add((name, key))
+            for note in self._band_notes[name]:
+                self._report({**note, "where": f"/page/{key}"})
         self._bands_shown[key] = name
-        return self._band_cache[(name, key)]
-
-    def _band_repeats(self, name: str, key: str) -> bool:
-        """Whether a header or footer already read may be shown once more: within
-        `MAX_REPEATED`, and within the limit on the bytes of header and footer images, which
-        counts every place that shows one."""
-        media = self._band_media[(name, key)]
-        if media > 0 and self._band_media_bytes + media > template_section.MEDIA_TOTAL_LIMIT:
-            return False
-        if not self._repeats(("band", name), lambda: len(self._band_parts[name])):
-            return False
-        self._band_media_bytes += media
-        return True
+        return self._band_cache[name]
 
     def _one_band(self, band: dict[str, Any]) -> dict[str, Any]:
         """The one object that stands for this band and every band equal to it."""
@@ -1023,6 +1041,7 @@ class DocxReader:
         is dropped: it means nothing in a running header. PHP `parseBlocksBand()`."""
         rels, self._rels = self._rels, self._band_rels.get(name, {})
         self._in_band = True
+        self._band_charts_lost = 0
         self._shape_where = f"/page/{key}"
         try:
             blocks = self._parse_block_container(root)
@@ -1031,7 +1050,7 @@ class DocxReader:
             self._in_band = False
             self._shape_where = "/blocks"
         blocks, kept, charts = _band_blocks_only(blocks)
-        self._note_band(key, max(0, pictures - kept - charts), 0, charts)
+        self._note_band(key, max(0, pictures - kept - charts - self._band_charts_lost), 0, charts)
         return {"blocks": blocks} if blocks else None
 
     def _note_band(self, key: str, images: int, blocks: int, charts: int = 0) -> None:
@@ -1191,26 +1210,40 @@ class DocxReader:
         """
         if self._in_band or self._in_footnote or footnote_id not in self._footnote_nodes:
             return None
-        if footnote_id not in self._footnote_cache:
-            blocks = self._footnote_cache[footnote_id] = self._read_footnote(footnote_id)
+        if footnote_id in self._footnote_cache:
+            blocks = self._footnote_once_more(footnote_id, self._footnote_cache[footnote_id])
         else:
-            if footnote_id not in self._footnote_again:
-                once = self._footnote_cache[footnote_id]
-                self._footnote_again[footnote_id] = revisions.accepted_blocks(once)
-                if self._preserve_tracked_changes:
-                    self._rev_unkept += len(revisions.ids(once))  # the later marks hold it accepted
-            blocks = self._footnote_again[footnote_id]
-            if blocks and not self._repeats(("footnote", footnote_id), lambda: _weight(self._footnote_nodes[footnote_id])):
-                self._note_once(self._shape_where, "structure-not-recovered")
-                return None
+            self._nested_seen = False
+            blocks = self._footnote_cache[footnote_id] = self._read_footnote(footnote_id)
+            if footnote_id in self._nesting_notes:
+                # A text box in another footnote has shown it already.
+                blocks = self._footnote_once_more(footnote_id, blocks)
+            elif self._nested_seen:
+                self._nesting_notes.add(footnote_id)
         return None if blocks == [] else {"text": "", "footnote": {"blocks": blocks}}
 
-    def _repeats(self, what: tuple[str, str], weight: Callable[[], int]) -> bool:
-        """Whether this may be shown once more: it is counted when it may. `weight` is its
-        length as XML, asked once. PHP `repeats()`."""
+    def _footnote_once_more(
+        self, footnote_id: str, once: list[dict[str, Any]], nested: bool = False
+    ) -> list[dict[str, Any]]:
+        """The blocks of a footnote already shown, with its changes accepted: the first mark
+        has them. None of them past what the read may repeat, which is reported."""
+        key = (footnote_id, nested)
+        if key not in self._footnote_again:
+            self._footnote_again[key] = revisions.accepted_blocks(once)
+            if self._preserve_tracked_changes:
+                self._rev_unkept += len(revisions.ids(once))
+        blocks = self._footnote_again[key]
+        if blocks and not self._repeats(("nested footnote" if nested else "footnote", footnote_id), blocks):
+            self._note_once(self._shape_where, "structure-not-recovered")
+            return []
+        return blocks
+
+    def _repeats(self, what: tuple[str, str], copy: Any) -> bool:
+        """Whether this may be shown once more: it is counted when it may, by the size of its
+        copy in the model. PHP `repeats()`."""
         if what not in self._weights:
-            self._weights[what] = weight()
-        if self._repeated + self._weights[what] > MAX_REPEATED:
+            self._weights[what] = _model_size(copy)
+        if self._repeated + self._weights[what] > self._max_repeated:
             return False
         self._repeated += self._weights[what]
         return True
@@ -1227,6 +1260,7 @@ class DocxReader:
             finally:
                 self._in_text_box = True
             return note["footnote"]["blocks"] if note is not None else []
+        self._nested_seen = self._nested_seen or footnote_id in self._footnote_nodes
         if (
             self._in_nested_note
             or footnote_id == self._open_note
@@ -1235,11 +1269,21 @@ class DocxReader:
         ):
             return []
         self._nested_notes.add(footnote_id)
-        self._in_nested_note = True
+        shown = footnote_id in self._footnote_cache
+        if shown and footnote_id not in self._nesting_notes:
+            return self._footnote_once_more(footnote_id, self._footnote_cache[footnote_id])
+        self._in_nested_note, self._nested_seen = True, False
         try:
-            return self._read_footnote(footnote_id)
+            blocks = self._read_footnote(footnote_id)
         finally:
-            self._in_nested_note = False
+            self._in_nested_note, nests, self._nested_seen = False, self._nested_seen, True
+        if shown:
+            return self._footnote_once_more(footnote_id, blocks, True)
+        if nests:
+            self._nesting_notes.add(footnote_id)
+        else:
+            self._footnote_cache[footnote_id] = blocks
+        return blocks
 
     def _read_footnote(self, footnote_id: str) -> list[dict[str, Any]]:
         """A footnote's blocks: a story of its own. The revision its mark sits in, the body's
@@ -1825,13 +1869,14 @@ class DocxReader:
 
     def _paragraph_part(self, p: ET.Element, at: ET.Element, before: bool) -> list[dict[str, Any]]:
         """What a paragraph holds before (or after) the element `at` -- what stands beside a
-        TOC -- as the blocks it reads as: a paragraph when there is text, then its pictures.
+        TOC -- as the blocks it reads as: a paragraph when there is text or anything without
+        text that has a run (a comment's point, a bookmark), then its pictures.
         PHP `paragraphPart()`."""
         cut = self._cut_at(p, at, before)
         if cut is None:
             return []
         read = self._parse_paragraph_node(cut)
-        if _plain_text(read["runs"]) == "" and not _has_note(read["runs"]):
+        if _plain_text(read["runs"]) == "" and not _has_note(read["runs"]) and (read["images"] or not read["runs"]):
             return read["images"]
         para: dict[str, Any] = {"type": "paragraph", "runs": read["runs"]}
         if read["align"] is not None:
@@ -2415,10 +2460,10 @@ class DocxReader:
                 if wsp is not None:
                     state["images"].extend(self._read_shape(*shape_reader.from_wsp(*wsp)))
                     continue
-                if self._in_text_box and self._parse_chart_drawing(node) is not None:
+                image = self._parse_drawing(node)
+                if self._in_text_box and image is not None and image["type"] == "chart":
                     self._note_once(self._shape_where, "chart")  # a text box holds no chart
                     continue
-                image = self._parse_drawing(node)
                 if image is not None:
                     leads = self._in_band and not state["seenText"] and not any(text)
                     state["leading" if leads else "images"].append(image)
@@ -2696,10 +2741,9 @@ class DocxReader:
             if (
                 not template_section.looks_like(ext, raw)
                 or len(raw) > template_section.MEDIA_LIMIT
-                or self._band_media_bytes + len(raw) > template_section.MEDIA_TOTAL_LIMIT
+                or not self._band_image_fits(target, raw)
             ):
                 return None
-            self._band_media_bytes += len(raw)
 
         if target not in self._pictures:
             self._pictures[target] = f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
@@ -2724,12 +2768,34 @@ class DocxReader:
         """A drawing holding a chart, back as a chart block. Mirrors PHP `parseChartDrawing()`.
 
         None for any drawing that is not a chart this package can model -- the
-        drawing is skipped, the read carries on.
+        drawing is skipped, the read carries on. A chart it cannot model is reported.
         """
         graphic_data = _first_descendant_by_name(drawing, "graphicData")
-        if graphic_data is None or graphic_data.get("uri") != chart_reader.NS_C:
+        if graphic_data is None or graphic_data.get("uri") not in (chart_reader.NS_C, chart_reader.NS_CX):
             return None
-        chart = _first_child_by_name(graphic_data, "chart")
+        block = self._chart_block(drawing, graphic_data)
+        if block is None:
+            self._note_once(self._shape_where, "chart")
+            self._band_charts_lost += 1
+        return block
+
+    def _band_image_fits(self, target: str, raw: bytes) -> bool:
+        """Whether a header or footer picture is within the limit on all of them together,
+        where each distinct one counts once."""
+        if target not in self._digests:
+            self._digests[target] = hashlib.sha256(raw).digest()
+        digest = self._digests[target]
+        if digest not in self._band_images:
+            if self._band_media_bytes + len(raw) > template_section.MEDIA_TOTAL_LIMIT:
+                return False
+            self._band_images.add(digest)
+            self._band_media_bytes += len(raw)
+        return True
+
+    def _chart_block(self, drawing: ET.Element, graphic_data: ET.Element) -> dict[str, Any] | None:
+        """A chart drawing as a chart block, or None for one outside the model and for one
+        shown again past what the read may repeat."""
+        chart = _first_child_by_name(graphic_data, "chart") if graphic_data.get("uri") == chart_reader.NS_C else None
         rid = _w_attr(chart, "id")
         target = self._rels.get(rid, {}).get("target") if rid is not None else None
         if target is None:
@@ -2744,8 +2810,10 @@ class DocxReader:
         read = self._charts[target]
         if read is None:
             return None
-        if again and not self._repeats(("chart", target), lambda: len(raw)):
-            self._note_once(self._shape_where, "chart")
+        # A header, a footnote or a text box holds no chart: nothing of it is shown there.
+        shown = not (self._in_band or self._in_footnote or self._in_text_box)
+        copy = {"type": "chart", **{key: value for key, value in read.items() if value is not None}}
+        if again and shown and not self._repeats(("chart", target), copy):
             return None
 
         block: dict[str, Any] = {"type": "chart", "option": read["option"]}
@@ -2780,17 +2848,29 @@ def _mark_deleted_before(blocks: list[dict[str, Any]]) -> bool:
     return "delete" in last.get("revision", {})
 
 
-def _weight(root: ET.Element) -> int:
-    """The length of an element written as XML with a one-letter prefix."""
+def _model_size(copy: Any) -> int:
+    """The UTF-8 bytes of a part of the model as compact JSON, the data of its pictures left
+    out: a picture shown again is the same bytes."""
     total = 0
-    for el in root.iter():
-        name = len(_local(el.tag)) + 2
-        total += 2 * name + 5 if len(el) or el.text else name + 3
-        total += sum((8 if key.startswith("{http://www.w3.org/XML/") else 6) + len(_local(key)) + len(value.encode("utf-8")) for key, value in el.items())
-        total += len((el.text or "").encode("utf-8"))
-        if el is not root:
-            total += len((el.tail or "").encode("utf-8"))
+    stack = [copy]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, dict):
+            total += 1 + max(1, 2 * len(value))  # the braces, a colon each and the commas
+            picture = value.get("type") == "image"
+            for key, inner in value.items():
+                total += _json_size(key)
+                stack.append("" if picture and key == "src" else inner)
+        elif isinstance(value, list):
+            total += 1 + max(1, len(value))
+            stack.extend(value)
+        else:
+            total += _json_size(value)
     return total
+
+
+def _json_size(value: Any) -> int:
+    return len(json.dumps(value, ensure_ascii=False).encode("utf-8", "surrogatepass"))
 
 
 def _without_emptied_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:

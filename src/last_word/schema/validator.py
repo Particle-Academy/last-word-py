@@ -17,6 +17,7 @@ change together.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 from collections.abc import Iterable
@@ -431,8 +432,11 @@ class Validator:
         # Where the blocks being validated live: 'body', 'band' (a `{blocks}` header
         # or footer) or 'footnote'. Word has no footnote in either of the last two.
         self._context = "body"
-        # Bytes of the pictures in the document's headers and footers so far.
+        # Bytes of the distinct pictures in the document's headers and footers so far, and what
+        # is wrong with each: by its data URL, and by its bytes.
         self._band_media = 0
+        self._band_sources: dict[str, str | None] = {}
+        self._band_images: dict[bytes, str | None] = {}
         # A break's path => the document as its stretch sees it.
         self._stretch_at: dict[str, dict[str, Any]] = {}
         # A top-level block's index => how many columns its stretch has.
@@ -442,6 +446,8 @@ class Validator:
         errors: list[dict[str, str]] = []
         self._context = "body"
         self._band_media = 0
+        self._band_sources = {}
+        self._band_images = {}
 
         if not isinstance(doc, dict):
             # PHP's signature takes an array, so this case cannot arise there.
@@ -616,19 +622,31 @@ class Validator:
                 self._validate_band_content(inner, inner_at, errors, depth + 1)
 
     def _validate_band_image(self, src: str, at: str, errors: list[dict[str, str]]) -> None:
+        """Every place that shows a picture is reported, but each distinct one is decoded, and
+        counts towards the limit on all of them, once."""
+        if src not in self._band_sources:
+            self._band_sources[src] = self._band_image_error(src)
+        message = self._band_sources[src]
+        if message is not None:
+            errors.append(_error(at, message))
+
+    def _band_image_error(self, src: str) -> str | None:
         match = _BAND_IMAGE.match(src)
         if match is None:
-            return  # refused as an image already
+            return None  # refused as an image already
         data = php_base64_decode(match.group(2))
         if data is None or not template_section.looks_like("png" if match.group(1) == "png" else "jpeg", data):
-            errors.append(_error(at, "a header or footer image must be PNG or JPEG bytes matching its data URL type"))
-            return
+            return "a header or footer image must be PNG or JPEG bytes matching its data URL type"
         if len(data) > template_section.MEDIA_LIMIT:
-            errors.append(_error(at, f"a header or footer image is over {template_section.MEDIA_LIMIT} bytes"))
-            return
-        self._band_media += len(data)
-        if self._band_media > template_section.MEDIA_TOTAL_LIMIT:
-            errors.append(_error(at, f"header and footer images together are over {template_section.MEDIA_TOTAL_LIMIT} bytes"))
+            return f"a header or footer image is over {template_section.MEDIA_LIMIT} bytes"
+        digest = hashlib.sha256(data).digest()
+        if digest not in self._band_images:
+            self._band_media += len(data)
+            over = self._band_media > template_section.MEDIA_TOTAL_LIMIT
+            self._band_images[digest] = (
+                f"header and footer images together are over {template_section.MEDIA_TOTAL_LIMIT} bytes" if over else None
+            )
+        return self._band_images[digest]
 
     # ─── Blocks ──────────────────────────────────────────────────────────
 

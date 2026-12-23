@@ -33,7 +33,7 @@ from .ops import DocDiff, DocOpSchema, DocReducer
 from .ops._php_array import is_array, is_list_pairs, pairs
 from .reader import format as _format
 from .reader.doc_reader import DocReader
-from .reader.docx_reader import DocxReader
+from .reader.docx_reader import MAX_REPEATED, DocxReader
 from .reader.odt_reader import OdtReader
 from .reader.rtf_reader import RtfReader
 from .schema import comments, nesting, revisions, run_walk
@@ -218,6 +218,7 @@ def read(
     *,
     refuse_tracked_changes: bool = False,
     preserve_tracked_changes: bool = False,
+    max_repeated_bytes: int = MAX_REPEATED,
 ) -> dict[str, Any]:
     """Parse a document back into the Doc model.
 
@@ -237,6 +238,11 @@ def read(
     paragraph carrying its `revision`, which the writer writes back as tracked changes.
     The two cannot both be true. The other formats' readers do not detect revisions.
 
+    A .docx may show one header, footer, footnote or chart in many places. The first is free;
+    each more costs its size in the model (as compact JSON, picture data left out) against
+    `max_repeated_bytes`, 20,000,000 by default. Past that it is left out and counted in
+    `unrepresented`.
+
     Raises `UnsupportedFormatException` (a `ValueError`) for bytes that are none
     of those formats, naming what they are when that is knowable (`xls`, `pptx`,
     ...), and `RuntimeError` for a file in a supported format that is damaged.
@@ -250,6 +256,8 @@ def read(
             "The read options refuse_tracked_changes and preserve_tracked_changes cannot both be true: "
             "one refuses revisions, the other keeps them."
         )
+    if isinstance(max_repeated_bytes, bool) or not isinstance(max_repeated_bytes, int) or max_repeated_bytes < 1:
+        raise ValueError("The read option max_repeated_bytes must be an integer of 1 or more.")
     if isinstance(bytes_or_path, (bytes, bytearray)):
         data = bytes(bytes_or_path)
     elif isinstance(bytes_or_path, (str, os.PathLike)):
@@ -266,7 +274,7 @@ def read(
 
     detected = _format.detect(data)
     if detected == _format.DOCX:
-        return _settled(DocxReader(refuse_tracked_changes, preserve_tracked_changes).read(data))
+        return _settled(DocxReader(refuse_tracked_changes, preserve_tracked_changes, max_repeated_bytes).read(data))
     if detected == _format.ODT:
         return _settled(OdtReader().read(data))
     if detected == _format.RTF:
@@ -391,10 +399,19 @@ def convert_template(
 
 
 def from_bytes(
-    data: bytes | bytearray, *, refuse_tracked_changes: bool = False, preserve_tracked_changes: bool = False
+    data: bytes | bytearray,
+    *,
+    refuse_tracked_changes: bool = False,
+    preserve_tracked_changes: bool = False,
+    max_repeated_bytes: int = MAX_REPEATED,
 ) -> dict[str, Any]:
     """Alias of `read()` for symmetry with `to_bytes()`."""
-    return read(data, refuse_tracked_changes=refuse_tracked_changes, preserve_tracked_changes=preserve_tracked_changes)
+    return read(
+        data,
+        refuse_tracked_changes=refuse_tracked_changes,
+        preserve_tracked_changes=preserve_tracked_changes,
+        max_repeated_bytes=max_repeated_bytes,
+    )
 
 
 def describe(doc: dict[str, Any]) -> str:

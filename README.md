@@ -80,6 +80,8 @@ A Word file's tracked changes are accepted as it reads, and `trackedChanges` cou
 `read(raw, preserve_tracked_changes=True)` keeps them as `revision` on runs and paragraphs, written back
 as tracked changes; `read(raw, refuse_tracked_changes=True)` raises `TrackedChangesRefused` instead
 ([AGENTS.md](AGENTS.md#tracked-changes-reading)).
+`read(raw, max_repeated_bytes=...)` sets how much a file may repeat of the headers, footers,
+footnotes and charts it shows more than once (20,000,000 bytes by default).
 A footnote is a run too: `{"text": "", "footnote": {"blocks": […]}}` (see
 Footnotes below).
 

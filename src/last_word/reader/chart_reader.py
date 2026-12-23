@@ -9,7 +9,7 @@ when it is the default palette's; a name is omitted when it is the default
 `{"show": True}`.
 
 Bar, line and pie only. Anything else -- radar, scatter, 3-D, a part that is not
-XML or carries a DOCTYPE -- returns None and the reader skips the drawing. The
+XML or carries a DOCTYPE -- returns None and the reader reports the drawing. The
 descendant walks use explicit stacks, as the rest of the reader does.
 """
 
@@ -24,6 +24,8 @@ from ..helpers.chart import DEFAULT_PALETTE, parse_num
 from ..helpers.php import php_int
 
 NS_C = "http://schemas.openxmlformats.org/drawingml/2006/chart"
+#: Word 2016's chart types (treemap, funnel, ...), none of which the model has.
+NS_CX = "http://schemas.microsoft.com/office/drawing/2014/chartex"
 
 _KINDS = {"barChart": "bar", "lineChart": "line", "pieChart": "pie"}
 _HEX6 = re.compile(r"^[0-9A-F]{6}\Z")

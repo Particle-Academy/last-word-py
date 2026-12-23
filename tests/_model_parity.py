@@ -78,8 +78,10 @@ def problems(docs: dict[str, dict[str, Any]], read_options: dict[str, Any] | Non
         elif "base64" not in written:
             out.append(f"{name}: PHP could not write it: {written}")
         else:
-            mine = _oracle.text_parts(ours["result"])
-            php = _oracle.text_parts(base64.b64decode(written["base64"]))
+            mine, php = (
+                {part: xml.decode("utf-8", "replace") for part, xml in _oracle.per_drawing(_oracle.parts(raw)).items()}
+                for raw in (ours["result"], base64.b64decode(written["base64"]))
+            )
             if list(mine) != list(php):
                 out.append(f"{name}: parts {list(mine)} are not PHP's {list(php)}")
             for part in php:

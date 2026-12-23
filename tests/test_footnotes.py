@@ -964,8 +964,8 @@ PARITY_DOCS: dict[str, Any] = {
 @pytest.mark.parametrize("name", sorted(PARITY_DOCS))
 def test_emits_the_same_parts_as_php(php_oracle, name: str) -> None:
     payload = PARITY_DOCS[name]
-    php_parts = php_oracle.parts(php_oracle.php_to_bytes(payload))
-    py_parts = php_oracle.parts(to_bytes(payload))
+    php_parts = php_oracle.per_drawing(php_oracle.parts(php_oracle.php_to_bytes(payload)))
+    py_parts = php_oracle.per_drawing(php_oracle.parts(to_bytes(payload)))
 
     assert sorted(py_parts) == sorted(php_parts)
     for part in sorted(php_parts):

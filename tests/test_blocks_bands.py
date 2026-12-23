@@ -179,7 +179,9 @@ def test_the_images_of_the_bands_share_one_limit(monkeypatch: pytest.MonkeyPatch
     from last_word.writer import template_section
 
     monkeypatch.setattr(template_section, "MEDIA_TOTAL_LIMIT", len(PNG) * 2)
-    page = {"header": {"blocks": [LOGO, LOGO]}, "footer": {"blocks": [LOGO]}}
+    # Pictures of other bytes, for the same picture again counts once.
+    one, two, three = ({**LOGO, "src": "data:image/png;base64," + base64.b64encode(PNG[:-1] + bytes([i])).decode("ascii")} for i in range(3))
+    page = {"header": {"blocks": [one, two, one]}, "footer": {"blocks": [three]}}
     assert [e["path"] for e in last_word.validate(doc(page))] == ["page.footer.blocks[0].src"]
     monkeypatch.setattr(template_section, "MEDIA_LIMIT", len(PNG) - 1)
     assert "is over" in last_word.validate(header(LOGO))[0]["message"]

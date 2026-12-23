@@ -28,6 +28,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import re
 import zipfile
 from pathlib import Path
 
@@ -157,3 +158,31 @@ def parts(data: bytes) -> dict[str, bytes]:
 
 def text_parts(data: bytes) -> dict[str, str]:
     return {name: raw.decode("utf-8", "replace") for name, raw in parts(data).items()}
+
+
+def per_drawing(package: dict[str, bytes]) -> dict[str, bytes]:
+    """A package's parts with a media part for every drawing, as the shared hashes have them:
+    this package stores each distinct picture once. The k-th picture drawn is `image{k}`, with
+    its own copy of the bytes. A package that shows no picture twice comes back as it was.
+    Needed until the shared hashes hold one part for each distinct picture."""
+    drawn: list[tuple[int, str, bytes]] = []
+    for name, part in package.items():
+        if re.fullmatch(r"word/[^/]+\.xml", name):
+            rels = name.replace("word/", "word/_rels/") + ".rels"
+            for picture in part.split(b"<pic:cNvPr ")[1:]:
+                number, blip = re.match(rb'id="(\d+)"', picture), re.search(rb'<a:blip r:embed="(rId\d+)"', picture)
+                assert number is not None and blip is not None
+                drawn.append((int(number[1]), rels, blip[1]))
+    out = dict(package)
+    media: dict[str, bytes] = {}
+    for k, (_, rels, rid) in enumerate(sorted(drawn), 1):
+        target = re.compile(rb'(<Relationship Id="' + rid + rb'" [^>]*Target="media/)(image\d+)(\.\w+)"')
+        found = target.search(out[rels])
+        assert found is not None
+        stored, ext = found[2].decode(), found[3].decode()
+        out[rels] = target.sub(lambda m, k=k: m[1] + b"image%d" % k + m[3] + b'"', out[rels])
+        media[f"word/media/image{k}{ext}"] = package[f"word/media/{stored}{ext}"]
+    everything: dict[str, bytes] = {}
+    for name, part in out.items():
+        everything.update(media if re.match(r"word/media/image\d+\.", name) else {name: part})
+    return everything

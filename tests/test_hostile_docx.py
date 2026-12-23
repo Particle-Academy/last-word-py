@@ -177,6 +177,13 @@ def test_a_comment_nothing_in_the_model_can_carry_is_dropped_and_counted(body: s
     assert doc["unrepresented"] == [{"where": "/comments", "kind": "comment", "count": 1}]
 
 
+def test_a_comment_on_a_title_that_reads_as_a_paragraph_is_kept() -> None:
+    title = p(start() + t("A title") + end(), '<w:pStyle w:val="Title"/>')
+    doc = sound(commented(p(t("The document's"), '<w:pStyle w:val="Title"/>') + title))
+    assert doc["title"] == "The document's" and "unrepresented" not in doc
+    assert texts(doc) == [[("A title", ["c1"])]] and len(doc["comments"]) == 1
+
+
 def test_the_comment_that_would_be_one_too_many_on_a_run_is_dropped() -> None:
     ids = tuple(range(1, 34))
     body = "".join(map(start, ids[:32])) + t("a") + point(33) + t("b") + "".join(map(end, ids[:32]))
@@ -605,7 +612,30 @@ def test_no_forbidden_character_is_written_whatever_field_holds_it() -> None:
                     assert not any(c in text for c in BAD), (at, name)
     assert held > 15
     doc = last_word.read(last_word.to_bytes({"title": f"Ti{BAD}tle", "blocks": [{"type": "paragraph", "runs": [{"text": f"te{BAD}xt\tand\nmore"}]}]}))
-    assert doc["title"] == "Title" and doc["blocks"][0]["runs"] == [{"text": "text\tand\nmore"}]
+    # A vertical tab and a form feed in it part the words either side.
+    assert doc["title"] == "Ti tle" and doc["blocks"][0]["runs"] == [{"text": "te xt\tand\nmore"}]
+
+
+@pytest.mark.parametrize(
+    ("text", "kept"),
+    [("a\x0bb", "a b"), ("a\x0cb", "a b"), ("a\x0b\x01\x0cb", "a b"), ("a \x0bb", "a b"), ("a\n\x0cb", "a\nb"), ("\x0ba\x0c\x0c", "a"), ("a\x01b\ufffe", "ab")],
+)
+def test_a_vertical_tab_or_a_form_feed_between_two_words_becomes_a_space(text: str, kept: str) -> None:
+    doc: Doc = {"title": text, "blocks": [{"type": "paragraph", "runs": [{"text": text}]}, {"type": "code", "text": text}, {"type": "image", "src": PNG, "alt": text}]}
+    back = last_word.read(last_word.to_bytes(doc))
+    assert back["blocks"][0]["runs"] == [{"text": kept}] and back["blocks"][1]["text"] == kept
+    assert back["title"] == kept
+    assert back["blocks"][2]["alt"].replace("\n", " ") == kept.replace("\n", " ")
+
+
+def test_parting_words_takes_time_in_proportion_to_the_text() -> None:
+    from last_word.helpers import xml
+
+    started = time.perf_counter()
+    assert xml.allowed("a" + "\x0b" * 100_000) == "a"
+    assert xml.allowed("\x0c" * 100_000 + "a") == "a"
+    assert xml.allowed("a\x0b" * 200_000 + "a") == "a " * 200_000 + "a"
+    assert time.perf_counter() - started < 5
 
 
 # ---------------- footnotes, shapes, sections and tables of contents ----------------
@@ -696,6 +726,16 @@ def test_text_that_shares_an_element_with_a_table_of_contents_is_kept(inner: str
     sound(docx(p(inner)))
 
 
+@pytest.mark.parametrize("after", [False, True])
+@pytest.mark.parametrize("about", [point(), start() + t("x") + end()], ids=["a point", "a range"])
+def test_a_comment_beside_a_table_of_contents_is_kept(about: str, after: bool) -> None:
+    toc = field("TOC", t("cached"))
+    doc = sound(commented(p(toc + about if after else about + toc)))
+    assert [block["type"] for block in doc["blocks"]] == (["toc", "paragraph"] if after else ["paragraph", "toc"])
+    assert len(doc["comments"]) == 1 and "unrepresented" not in doc
+    assert last_word.read(last_word.to_bytes(doc))["blocks"] == doc["blocks"]
+
+
 def test_text_after_a_table_of_contents_that_ends_in_a_later_paragraph_is_kept() -> None:
     first = p(r(f'<w:t>before</w:t>{fld("begin")}<w:instrText>TOC</w:instrText>{fld("separate")}<w:t>one</w:t>'))
     last = p(f"<w:ins {BY}>{r('<w:t>two</w:t>' + fld('end') + '<w:t>after</w:t>')}</w:ins>")
@@ -775,6 +815,82 @@ def test_blocks_nested_past_what_can_be_read_back_are_refused(kind: str, most: i
         repaired = last_word.validate_and_repair(doc)
         assert repaired["ok"]
         assert last_word.read(last_word.to_bytes(repaired["schema"])) == {"blocks": deep(kind, most)}
+
+
+BAD_BLOCKS: dict[str, Any] = {
+    "unknown type": {"type": "banner"},
+    "heading level": {"type": "heading", "level": 9, "runs": [{"text": "x"}]},
+    "colour": {"type": "paragraph", "runs": [{"text": "x", "color": "red"}]},
+    "size": {"type": "paragraph", "runs": [{"text": "x", "size": -1}]},
+    "link": {"type": "paragraph", "runs": [{"text": "x", "link": "#nowhere"}]},
+    "field": {"type": "paragraph", "runs": [{"text": "x", "field": "{nothing}"}]},
+    "picture source": {"type": "image", "src": "https://example.com/a.png"},
+    "picture bytes": {"type": "image", "src": "data:image/jpeg;base64," + PNG.partition(",")[2]},
+    "chart": {"type": "chart", "option": {"xAxis": {"data": ["a"]}, "series": [{"type": "bar", "data": [1]}]}},
+    "page break": {"type": "pageBreak"},
+    "column break": {"type": "columnBreak"},
+    "contents": {"type": "toc"},
+    "shape": {"type": "shape", "widthPx": 9, "heightPx": 9},
+    "footnote": {"type": "paragraph", "runs": [{"text": "x"}, {"text": "", "footnote": {"blocks": [{"type": "paragraph", "runs": [{"text": "n"}]}]}}]},
+    "comment": {"type": "paragraph", "runs": [{"text": "x", "comments": ["c1"]}]},
+    "border": {"type": "table", "borders": "wavy", "rows": [{"cells": [{"blocks": []}]}]},
+    "list item": {"type": "list", "items": [{"runs": [{"text": "x", "font": 5}]}]},
+}
+
+
+@pytest.mark.parametrize("name", BAD_BLOCKS)
+def test_a_check_of_a_header_or_a_footnote_holds_at_every_depth(name: str) -> None:
+    bad = BAD_BLOCKS[name]
+
+    def inside(place: str, blocks: list[Any]) -> Doc:
+        if place == "band":
+            return {"page": {"header": {"blocks": blocks}}, "blocks": []}
+        return {"blocks": [{"type": "paragraph", "runs": [{"text": "a"}, {"text": "", "footnote": {"blocks": blocks}}]}]}
+
+    def shorter(path: str) -> str:
+        return re.sub(r"(\.rows\[0\]\.cells\[0\]\.blocks\[0\]|\.blocks\[0\])+", "~", path)
+
+    def innermost(doc: Doc) -> list[Any]:
+        return re.findall('"text": "[^"]*"|"type": "(?!quote|table)[^"]*"|"src"|"color"|"link"|"font"', json.dumps(doc))
+
+    for place in ("band", "footnote"):
+        found: dict[int, tuple[Any, ...]] = {}
+        for kind, most in (("quote", 118), ("table", 79)):
+            for depth in (1, 60, most):
+                doc = inside(place, deep(kind, depth, [copy.deepcopy(bad)]))
+                errors = [(shorter(e["path"]), e.get("code"), e["message"]) for e in last_word.validate(doc)]
+                repaired = last_word.validate_and_repair(doc)
+                found[depth + 1000 * (kind == "table")] = (errors, repaired["ok"], innermost(repaired["schema"]))
+        if name != "picture bytes" or place == "band":
+            assert found[1][0], (name, place)
+        for at in (60, 118):
+            assert found[at] == found[1], (name, place, at)
+        for at in (60, 79):
+            assert found[1000 + at] == found[1001], (name, place, at)
+
+
+def test_what_a_header_or_a_footnote_cannot_hold_is_left_out_at_every_depth() -> None:
+    held = "".join([words("a"), p(shape(words("box"))), p(r('<w:br w:type="page"/>') + t("b")), p(field("TOC", t("c"))), p(ref(2) + point() + t("d", '<w:color w:val="mauve"/>'))])
+
+    def reports(depth: int) -> Any:
+        inner = nested(quote, depth, held)
+        raw = with_rels(
+            docx(
+                p(t("x") + ref(3)) + f'<w:sectPr><w:headerReference w:type="default" r:id="h1"/></w:sectPr>',
+                {
+                    "word/header1.xml": hdr(inner + words("end")),
+                    "word/footnotes.xml": f'<w:footnotes {NS}><w:footnote w:id="2">{words("n")}</w:footnote><w:footnote w:id="3">{inner}</w:footnote></w:footnotes>',
+                },
+            ),
+            ("h1", "header", "header1.xml"),
+            ("rIdF", "footnotes", "footnotes.xml"),
+        )
+        doc = sound(raw)
+        return doc["unrepresented"], re.findall('"text": "[^"]*"', json.dumps(doc))
+
+    shallow = reports(1)
+    assert len(shallow[0]) > 3 and '"text": "d"' in shallow[1]
+    assert reports(60) == shallow and reports(118) == shallow
 
 
 def test_the_deepest_document_needs_little_of_the_callers_stack() -> None:
@@ -883,37 +999,283 @@ def test_what_many_places_show_is_one_object() -> None:
     assert len(doc["blocks"]) == 200 and peak < 25
 
 
-def test_a_document_repeats_a_header_a_footnote_or_a_chart_only_so_often() -> None:
-    from last_word.reader import docx_reader
+def compact(copy: Any) -> int:
+    """Its bytes as compact JSON, picture data left out."""
+    text = json.dumps(copy, ensure_ascii=False, separators=(",", ":"))
+    return len(re.sub('"src":"[^"]*"', '"src":""', text).encode("utf-8"))
+
+
+def breaks(doc: Doc, key: str = "header") -> list[Any]:
+    """The bands the breaks change to, an emptied one left out."""
+    pages = [block["page"] for block in doc["blocks"] if block["type"] == "pageBreak"]
+    return [page[key] for page in pages if (page.get(key) or {"blocks": []}) != {"blocks": []}]
+
+
+def lost(doc: Doc, kind: str) -> int:
+    return sum(note["count"] for note in doc.get("unrepresented", []) if note["kind"] == kind)
+
+
+def sections(names: list[str], parts: dict[str, Any], kind: str = "default", more: str = "") -> bytes:
+    """A section for each of these header parts, and what the parts' rIdP is."""
+    body = "".join(p(t(f"page {i}"), f'<w:sectPr><w:headerReference w:type="{kind}" r:id="{name}"/>{more}</w:sectPr>') for i, name in enumerate(names))
+    return with_rels(docx(body, parts), *((name, "header", f"{name}.xml") for name in dict.fromkeys(names)))
+
+
+def with_media(*pairs: tuple[str, str]) -> dict[str, str]:
+    """Relationships that make a header part's rIdP a picture part."""
+    head = '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    return {f"word/_rels/{name}.xml.rels": f'{head}<Relationship Id="rIdP" Type="{REL}image" Target="media/{file}"/></Relationships>' for name, file in pairs}
+
+
+def hdr(inner: str) -> str:
+    return f"<w:hdr {NS}>{inner}</w:hdr>"
+
+
+def charted(drawings: int, change: Callable[[str], str] | None = None) -> bytes:
+    """A document that draws one chart so many times."""
+    raw = last_word.to_bytes({"blocks": [{"type": "chart", "option": {"title": {"text": "Zo\u00eb"}, "xAxis": {"data": ["a"]}, "series": [{"type": "bar", "data": [1]}]}}]})
+    paragraph = re.search("<w:p>(?:(?!</w:p>).)*<c:chart.*?</w:p>", part(raw, "word/document.xml"))
+    assert paragraph is not None
+    edits: dict[str, Any] = {"word/document.xml": lambda xml: xml.replace(paragraph[0], paragraph[0] * drawings)}
+    return with_parts(raw, {**edits, **({"word/charts/chart1.xml": change} if change else {})})
+
+
+def test_what_a_document_repeats_is_charged_the_size_of_its_copy_in_the_model() -> None:
+    note = p(t("Zo\u00eb \u2013 &quot;a&quot;") + t("b", "<w:b/>")) + p(picture()) + table(p())
+    notes = noted(p(ref() * 9), note)
+    rels = {"word/_rels/footnotes.xml.rels": with_media(("n", "p.png"))["word/_rels/n.xml.rels"], "word/media/p.png": base64.b64decode(PNG.partition(",")[2]) + bytes(5000)}
+    letterhead = {"word/header1.xml": hdr(note), "word/header2.xml": hdr(words("other")), **with_media(("header1", "p.png")), "word/media/p.png": rels["word/media/p.png"]}
+
+    def marks(doc: Doc) -> list[Any]:
+        return [run["footnote"]["blocks"] for run in doc["blocks"][0]["runs"]]
+
+    def charts(doc: Doc) -> list[Any]:
+        return [block for block in doc["blocks"] if block["type"] == "chart"]
+
+    def first_pages(doc: Doc) -> list[Any]:
+        return [doc["page"]["firstHeader"], *breaks(doc, "firstHeader")]
+
+    cases: list[tuple[bytes, Callable[[Doc], list[Any]], str]] = [
+        (with_parts(notes, rels), marks, "structure-not-recovered"),
+        (charted(9), charts, "chart"),
+        (sections(["header1"] * 9, letterhead, "first", "<w:titlePg/>"), first_pages, "layout-not-preserved"),
+    ]
+    for raw, shown, kind in cases:
+        doc = last_word.read(raw)
+        assert len(shown(doc)) == 9 and "unrepresented" not in doc, kind
+        size = compact(shown(doc)[0])
+        assert "src" not in json.dumps(shown(doc)[0]) or size < 1000
+        for limit, kept in ((3 * size, 4), (3 * size - 1, 3), (1, 1)):
+            for read in (last_word.read, last_word.from_bytes):
+                doc = read(raw, max_repeated_bytes=limit)
+                assert last_word.validate(doc) == []
+                assert (len(shown(doc)), lost(doc, kind)) == (kept, 9 - kept), (kind, limit)
+
+
+def test_a_document_has_one_budget_for_all_it_repeats() -> None:
+    raw = with_parts(noted(p(ref() * 3), words("n" * 50)), {})
+    size = compact(last_word.read(raw)["blocks"][0]["runs"][0]["footnote"]["blocks"])
+    both = with_rels(
+        with_parts(raw, {"word/header1.xml": hdr(words("h" * 50) + words("i")), "word/document.xml": lambda xml: xml.replace("<w:body>", "<w:body>" + p("", '<w:sectPr><w:headerReference w:type="first" r:id="h1"/><w:titlePg/></w:sectPr>') * 3)}),
+        ("h1", "header", "header1.xml"),
+    )
+    doc = last_word.read(both)
+    header = compact(doc["page"]["firstHeader"])
+    assert lost(last_word.read(both, max_repeated_bytes=2 * header + 2 * size), "structure-not-recovered") == 0
+    less = last_word.read(both, max_repeated_bytes=2 * header + 2 * size - 1)
+    assert (lost(less, "layout-not-preserved"), lost(less, "structure-not-recovered")) == (0, 1)
+
+
+def test_the_default_budget_is_20_million_bytes() -> None:
+    raw = noted(p(ref() * 1500), words("n") * 1500)
+    doc = last_word.read(raw)
+    marks = [run["footnote"]["blocks"] for run in doc["blocks"][0]["runs"]]
+    assert len(marks) == 1 + 20_000_000 // compact(marks[0])
+    assert doc["unrepresented"] == [{"where": "/blocks", "kind": "structure-not-recovered", "count": 1500 - len(marks)}]
+    assert len(last_word.read(raw, max_repeated_bytes=10**9)["blocks"][0]["runs"]) == 1500
 
     doc = last_word.read(headers(1500, 1500))
     assert {(re.sub("[0-9]+", "N", note["where"]), note["kind"]) for note in doc["unrepresented"]} == {("/blocks/N/page/header", "layout-not-preserved")}
     assert last_word.validate(doc) == []
-    kept = len(json.dumps(doc))
-    assert kept < 80 * 2**20
-    changes = [block for block in doc["blocks"] if block["type"] == "pageBreak" and "header" in block["page"]]
-    header = len(part(headers(1500, 1500), "word/header0.xml"))
-    assert len(changes) <= docx_reader.MAX_REPEATED // header + 3
-
-    doc = last_word.read(noted(p(ref() * 1500), words("n") * 1500))
-    assert doc["unrepresented"][0]["kind"] == "structure-not-recovered"
-    marks = len(doc["blocks"][0]["runs"])
-    assert marks + doc["unrepresented"][0]["count"] == 1500 and 200 < marks < 700
+    shown = breaks(doc)
+    assert len(shown) <= 2 + 20_000_000 // compact(shown[0]) < 1500
 
 
-def test_the_images_of_a_header_shown_again_count_towards_their_limit() -> None:
-    logo = base64.b64decode(PNG.partition(",")[2]) + bytes(2**20)
-    rel = f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdP" Type="{REL}image" Target="media/p.png"/></Relationships>'
-    parts: dict[str, Any] = {"word/media/p.png": logo}
-    for i in (0, 1):
-        parts[f"word/header{i}.xml"] = f"<w:hdr {NS}>{words(str(i))}{p(picture())}</w:hdr>"
-        parts[f"word/_rels/header{i}.xml.rels"] = rel
-    body = "".join(p(t("a"), f'<w:sectPr><w:headerReference w:type="default" r:id="h{i % 2}"/></w:sectPr>') for i in range(60))
-    doc = last_word.read(with_rels(docx(body, parts), ("h0", "header", "header0.xml"), ("h1", "header", "header1.xml")))
+@pytest.mark.parametrize("value", [0, -1, True, False, 1.5, "5", None, [1]])
+def test_a_budget_that_is_not_a_whole_number_above_0_is_refused(value: Any) -> None:
+    raw = last_word.to_bytes({"blocks": []})
+    for read in (last_word.read, last_word.from_bytes):
+        with pytest.raises(ValueError, match="max_repeated_bytes"):
+            read(raw, max_repeated_bytes=value)
+
+
+def test_a_header_a_section_only_inherits_costs_nothing() -> None:
+    parts = {f"word/header{i}.xml": hdr(words(str(i)) + words("x" * 200)) for i in (1, 2)}
+    named = sections(["header1"] * 50, parts)
+    assert "unrepresented" not in last_word.read(named, max_repeated_bytes=1)
+
+    # A continuous section stays on the page it is on, whichever header it names.
+    raw = sections(["header1", "header2", "header1"] * 3, parts)
+    raw = with_parts(raw, {"word/document.xml": lambda xml: xml.replace('r:id="header2"/>', 'r:id="header2"/><w:type w:val="continuous"/>')})
+    doc = last_word.read(raw, max_repeated_bytes=1)
+    assert breaks(doc) == [] and lost(doc, "layout-not-preserved") == 3 and doc["page"]["header"]["blocks"][0]["runs"] == [{"text": "1"}]
+
+
+def test_a_header_past_the_budget_leaves_the_page_the_one_it_has() -> None:
+    parts = {f"word/header{i}.xml": hdr(words(str(i)) + words("x")) for i in (1, 2)}
+    doc = last_word.read(sections(["header1", "header2"] * 3, parts), max_repeated_bytes=1)
+    assert [band["blocks"][0]["runs"][0]["text"] for band in breaks(doc)] == ["2"]
+    assert lost(doc, "layout-not-preserved") == 2  # header1 twice: the page keeps header2
+
+
+def test_a_heavy_letterhead_on_every_first_page_is_kept() -> None:
+    path = "".join(f'<a:lnTo><a:pt x="{i}" y="{i * 7 % 1000}"/></a:lnTo>' for i in range(10700))
+    uri = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+    drawing = f'<w:drawing><wp:inline><wp:extent cx="952500" cy="952500"/><a:graphic><a:graphicData uri="{uri}"><wps:wsp><wps:spPr><a:custGeom><a:pathLst><a:path>{path}</a:path></a:pathLst></a:custGeom></wps:spPr></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing>'
+    header = hdr(p(r(drawing) + t("Acme GmbH")) + words("1 Main Street"))
+    assert 430_000 < len(header) < 460_000
+    doc = last_word.read(sections(["header1"] * 100, {"word/header1.xml": header}, "first", "<w:titlePg/>"))
+    assert "Acme GmbH" in json.dumps(doc["page"]["firstHeader"])
+    assert breaks(doc, "firstHeader") == [doc["page"]["firstHeader"]] * 99
+    assert lost(doc, "layout-not-preserved") == 0
+    assert last_word.validate(doc) == [] and last_word.read(last_word.to_bytes(doc))["blocks"] == doc["blocks"]
+
+
+def test_nothing_shown_again_is_read_again_readable_or_not(monkeypatch: pytest.MonkeyPatch) -> None:
+    from last_word.reader import chart_reader, docx_reader
+
+    calls: list[Any] = []
+
+    def counted(holder: Any, name: str, what: Callable[..., Any]) -> None:
+        real = getattr(holder, name)
+        monkeypatch.setattr(holder, name, lambda *args: calls.append(what(*args)) or real(*args))
+
+    counted(chart_reader, "read", lambda raw: "chart")
+    counted(docx_reader.DocxReader, "_read_footnote", lambda self, note: f"note {note}")
+    counted(docx_reader.DocxReader, "_parse_band_part", lambda self, name, key: name)
+
+    for change in (None, lambda xml: "not xml <<<", lambda xml: xml.replace("barChart", "radarChart")):
+        last_word.read(charted(20, change))
+    last_word.read(noted(p(ref(2) * 20 + ref(3) * 20), words("a"), ""))
+    # A footnote a text box in another one refers to, before and after its own mark.
+    boxed = [p(t("one") + shape(p(ref(3)))), words("two")]
+    for body in (p(ref(2) + ref(3)), p(ref(3) + ref(2))):
+        assert json.dumps(sound(noted(body, *boxed))).count("two") == 2
+    for inner in (hdr(words("a") * 2), hdr(words("a")), hdr(""), "not xml <<<"):
+        refs = "".join(f'<w:{kind}Reference w:type="first" r:id="header1"/>' for kind in ("header", "footer"))
+        raw = sections(["header2"] * 20, {"word/header1.xml": inner, "word/header2.xml": hdr(words("b"))}, more=refs + "<w:titlePg/>")
+        last_word.read(with_rels(raw, ("header1", "header", "header1.xml")))
+    assert sorted(calls) == ["chart"] * 3 + ["header1.xml"] * 4 + ["header2.xml"] * 4 + ["note 2"] * 5 + ["note 3"] * 5
+
+
+def test_a_header_part_says_what_it_lost_wherever_it_is_shown() -> None:
+    raw = sections(["header1"], {"word/header1.xml": hdr(p(shape()) + words("a"))}, more='<w:headerReference w:type="first" r:id="header1"/><w:footerReference w:type="default" r:id="header1"/><w:titlePg/>')
+    doc = last_word.read(raw)
+    assert [(note["where"], note["kind"]) for note in doc["unrepresented"]] == [("/page/header", "image"), ("/page/footer", "image")]
+
+
+# ---------------- pictures ----------------
+
+
+def bitmap(seed: int, size: int) -> bytes:
+    return base64.b64decode(PNG.partition(",")[2]) + bytes([seed]) * size
+
+
+def url(raw: bytes) -> str:
+    return "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
+
+
+def test_each_distinct_header_picture_counts_once_towards_their_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    from last_word.writer import template_section
+
+    monkeypatch.setattr(template_section, "MEDIA_TOTAL_LIMIT", 250_000)
+    one, two, three = (bitmap(i, 100_000) for i in range(3))
+    # The same bytes in two parts, in many sections; then one picture too many.
+    parts: dict[str, Any] = {"word/media/a.png": one, "word/media/b.png": one, "word/media/c.png": two, "word/media/d.png": three}
+    parts |= {f"word/header{i}.xml": hdr(words(str(i)) + p(picture())) for i in range(1, 5)}
+    parts |= with_media(("header1", "a.png"), ("header2", "b.png"), ("header3", "c.png"), ("header4", "d.png"))
+    doc = last_word.read(sections(["header1", "header2", "header3"] * 20, parts))
+    assert len(breaks(doc)) == 59 and json.dumps(doc).count('"src"') == 60 and "unrepresented" not in doc
     assert last_word.validate(doc) == []
-    shown_in = [block for block in doc["blocks"] if block["type"] == "pageBreak" and block["page"].get("header", {}).get("blocks")]
-    assert 28 <= len(shown_in) <= 32
-    assert {note["kind"] for note in doc["unrepresented"]} == {"layout-not-preserved"}
+    doc = last_word.read(sections(["header1", "header2", "header3", "header4"] * 5, parts))
+    assert json.dumps(doc).count('"src"') == 15 and lost(doc, "image") == 1
+    assert last_word.validate(doc) == []
+
+    def bands(*pictures: bytes) -> Doc:
+        return {"blocks": [{"type": "pageBreak", "page": {"header": {"blocks": [{"type": "image", "src": url(raw)}] * 2}}} for raw in pictures]}
+
+    assert last_word.validate(bands(one, two, one, two)) == []
+    # Another spelling of the same bytes is the same picture.
+    spelt = json.loads(json.dumps(bands(one, two)).replace("=", ""))
+    assert spelt != bands(one, two)
+    assert last_word.validate({"blocks": [*bands(one, two)["blocks"], *spelt["blocks"]]}) == []
+    errors = last_word.validate(bands(one, two, three))
+    assert [e["path"] for e in errors] == [f"blocks[2].page.header.blocks[{i}].src" for i in (0, 1)]
+    assert "together are over 250000 bytes" in errors[0]["message"]
+
+
+def test_the_writer_stores_each_distinct_picture_once() -> None:
+    logo, other = bitmap(1, 300_001), bitmap(2, 10)
+    image = {"type": "image", "src": url(logo)}
+    note = {"text": "", "footnote": {"blocks": [image]}}
+    doc: Doc = {
+        "page": {"header": {"blocks": [image]}, "footer": {"blocks": [{"type": "image", "src": url(other)}, image]}},
+        "blocks": [image, {"type": "paragraph", "runs": [{"text": "a"}, note]}, {"type": "image", "src": url(other)}, *[{**image, "widthPx": 20 + i} for i in range(200)]],
+    }
+    spelt = {**image, "src": image["src"].rstrip("=")}
+    assert spelt != image
+    doc["blocks"].append(spelt)
+    tracemalloc.start()
+    raw = last_word.to_bytes(doc)
+    peak = tracemalloc.get_traced_memory()[1] / 2**20
+    tracemalloc.stop()
+    assert peak < 12
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        media = {name: archive.read(name) for name in archive.namelist() if "/media/" in name}
+    assert sorted(media.values()) == sorted([logo, other])
+    back = last_word.read(raw)
+    assert back["page"]["header"]["blocks"][0]["src"] == image["src"]
+    assert [block.get("src") for block in back["blocks"]] == [block.get("src") for block in doc["blocks"][:-1]] + [image["src"]]
+    assert back["blocks"][1]["runs"][1]["footnote"]["blocks"][0]["src"] == image["src"]
+    ids = re.findall('<wp:docPr id="([0-9]+)"', part(raw, "word/document.xml") + part(raw, "word/footnotes.xml") + part(raw, "word/header1.xml") + part(raw, "word/footer1.xml"))
+    assert len(ids) == len(set(ids)) == 207
+
+
+# ---------------- charts outside the model ----------------
+
+
+CHARTEX = "http://schemas.microsoft.com/office/drawing/2014/chartex"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [lambda xml: xml.replace("barChart", "radarChart"), lambda xml: "not xml <<<", None],
+    ids=["another type", "not xml", "word 2016"],
+)
+def test_a_chart_the_model_does_not_have_is_counted(change: Any) -> None:
+    raw = charted(3, change)
+    if change is None:
+        raw = with_parts(raw, {"word/document.xml": lambda xml: re.sub('uri="[^"]*/chart"', f'uri="{CHARTEX}"', xml)})
+    doc = last_word.read(raw)
+    assert doc["unrepresented"] == [{"where": "/blocks", "kind": "chart", "count": 3}]
+    assert not [block for block in doc["blocks"] if block["type"] == "chart"]
+
+    drawing = re.search("<w:r><w:drawing>.*?</w:drawing></w:r>", part(raw, "word/document.xml"))
+    assert drawing is not None
+    rels = re.search('<Relationships.*', part(raw, "word/_rels/document.xml.rels"), re.S)
+    assert rels is not None
+    held = p(t("a") + drawing[0]) + words("b")
+    band = with_parts(raw, {"word/header1.xml": hdr(held), "word/_rels/header1.xml.rels": rels[0], "word/document.xml": lambda xml: xml.replace("<w:sectPr>", '<w:sectPr><w:headerReference w:type="default" r:id="h1"/>')})
+    notes = last_word.read(with_rels(band, ("h1", "header", "header1.xml")))["unrepresented"]
+    assert {"where": "/page/header", "kind": "chart", "count": 1} in notes and lost({"unrepresented": notes}, "image") == 0
+    for body in (p(shape(held)), p(ref())):
+        mixed = with_parts(raw, {
+            "word/document.xml": f"<w:document {NS}><w:body>{body}</w:body></w:document>",
+            "word/footnotes.xml": f'<w:footnotes {NS}><w:footnote w:id="2">{held}</w:footnote></w:footnotes>',
+            "word/_rels/footnotes.xml.rels": rels[0],
+        })
+        doc = last_word.read(with_rels(mixed, ("rIdF", "footnotes", "footnotes.xml")))
+        assert doc["unrepresented"] == [{"where": "/blocks", "kind": "chart", "count": 1}], body[:60]
 
 
 def seconds(raw: bytes, **options: Any) -> float:
