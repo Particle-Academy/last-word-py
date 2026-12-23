@@ -36,7 +36,7 @@ from .reader.doc_reader import DocReader
 from .reader.docx_reader import DocxReader
 from .reader.odt_reader import OdtReader
 from .reader.rtf_reader import RtfReader
-from .schema import run_walk
+from .schema import comments, run_walk
 from .schema.repairer import Repairer
 from .schema.schema import Schema
 from .schema.validator import Validator
@@ -360,6 +360,10 @@ def describe(doc: dict[str, Any]) -> str:
             lines.append(
                 f"Page {kind}: {len(band_blocks)} blocks" + (f" ({', '.join(f'{n} {t}' for t, n in kinds.items())})" if kinds else "")
             )
+
+    review = comments.describe(doc)
+    if review is not None:
+        lines.append(review)
 
     # What read() flattened, in PHP's words. Section settings get their own line.
     raw_notes = doc.get("unrepresented")

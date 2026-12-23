@@ -33,6 +33,8 @@ class Run(TypedDict, total=False):
     color: str
     highlight: str
     footnote: Footnote
+    #: Ids of the document's `comments` this run is in the range of.
+    comments: list[str]
 
 
 class Footnote(TypedDict):
@@ -162,6 +164,18 @@ class Meta(TypedDict, total=False):
     author: str
 
 
+class Comment(TypedDict):
+    """A review comment. A reply names its thread's first comment and no run names it."""
+
+    id: str
+    author: str
+    initials: NotRequired[str]
+    date: NotRequired[str]
+    text: str
+    replyTo: NotRequired[str]
+    done: NotRequired[bool]
+
+
 class UnrepresentedNote(TypedDict):
     """What `read()` found in a file and could not represent: locations and counts
     only, never document text. Here, `{"where": "/page", "kind":
@@ -181,6 +195,7 @@ class Doc(TypedDict, total=False):
     title: str
     meta: Meta
     blocks: list[Block]
+    comments: list[Comment]
     unrepresented: list[UnrepresentedNote]
 
 
@@ -210,6 +225,7 @@ __all__ = [
     "CodeBlock",
     "ColumnBreakBlock",
     "Columns",
+    "Comment",
     "Doc",
     "HeadingBlock",
     "HrBlock",

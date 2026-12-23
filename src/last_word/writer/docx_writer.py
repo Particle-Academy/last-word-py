@@ -78,7 +78,7 @@ from ..helpers.php import (
 )
 from ..schema import run_walk
 from ..schema.schema import Schema
-from . import chart_part
+from . import chart_part, comments_part
 from ..helpers.xml import attr as xml_attr
 from ..helpers.xml import declaration as xml_declaration
 from ..helpers.xml import text as xml_text
@@ -564,6 +564,7 @@ class DocxWriter:
         self._in_footnote = False
         # Whether this document needs word/settings.xml.
         self._has_settings = False
+        self._comments = comments_part.CommentsPart({})
         # The last `w:bookmarkStart` id used: unique across the body, a toc's included.
         self._bookmark_id = 0
         # The body's bookmarks, lower-cased name -> name: an internal link is matched
@@ -607,6 +608,7 @@ class DocxWriter:
         self._in_footnote = False
         self._in_band = False
         self._band_rels = {}
+        self._comments = comments_part.CommentsPart(doc)
         self._bookmark_id = 0
         self._bookmark_names = {}
         for run, _, where in run_walk.all_runs(doc):
@@ -647,7 +649,8 @@ class DocxWriter:
                 )
             )
         parts.append(("word/document.xml", document_xml.encode("utf-8")))
-        parts.append(("word/styles.xml", self._build_styles(doc, bool(self._footnotes)).encode("utf-8")))
+        styles = self._build_styles(doc, bool(self._footnotes), self._comments.has())
+        parts.append(("word/styles.xml", styles.encode("utf-8")))
         parts.append(("word/numbering.xml", self._build_numbering().encode("utf-8")))
         if self._has_settings:
             parts.append(("word/settings.xml", self._build_settings().encode("utf-8")))
@@ -661,6 +664,10 @@ class DocxWriter:
                 parts.append(
                     ("word/_rels/footnotes.xml.rels", self._rels_xml(self._footnote_rels).encode("utf-8"))
                 )
+        if self._comments.has():
+            parts.append(("word/comments.xml", self._comments.comments_xml().encode("utf-8")))
+            if self._comments.has_extended():
+                parts.append(("word/commentsExtended.xml", self._comments.extended_xml().encode("utf-8")))
         parts.append(
             ("word/_rels/document.xml.rels", self._build_document_rels().encode("utf-8"))
         )
@@ -726,6 +733,11 @@ class DocxWriter:
             xml += (
                 '<Override PartName="/word/footnotes.xml" ContentType="application/vnd.'
                 'openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>'
+            )
+        for name in ("comments", "commentsExtended")[: self._comments.has() + self._comments.has_extended()]:
+            xml += (
+                f'<Override PartName="/word/{name}.xml" ContentType="application/vnd.'
+                f'openxmlformats-officedocument.wordprocessingml.{name}+xml"/>'
             )
         for n in range(1, len(self._charts) + 1):
             xml += (
@@ -803,6 +815,16 @@ class DocxWriter:
                 '<Relationship Id="rIdFootnotes" Type="http://schemas.openxmlformats.org/'
                 'officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>'
             )
+        if self._comments.has():
+            xml += (
+                '<Relationship Id="rIdComments" Type="http://schemas.openxmlformats.org/'
+                'officeDocument/2006/relationships/comments" Target="comments.xml"/>'
+            )
+            if self._comments.has_extended():
+                xml += (
+                    '<Relationship Id="rIdCommentsExtended" Type="http://schemas.microsoft.com/office/'
+                    '2011/relationships/commentsExtended" Target="commentsExtended.xml"/>'
+                )
         for name in self._bands:
             kind = "header" if name.startswith("header") else "footer"
             xml += (
@@ -1737,15 +1759,22 @@ class DocxWriter:
 
     def _render_runs(self, runs: Any) -> str:
         xml = ""
-        for run in _iter_list(runs):
+        run_list = list(_iter_list(runs))
+        if not self._in_band and not self._in_footnote:
+            run_list = self._comments.marks(run_list)  # range markers, body only
+        for run in run_list:
             if not isinstance(run, dict):
+                continue
+            if comments_part.RAW in run:
+                xml += run[comments_part.RAW]
                 continue
             if "footnote" in run:
                 # The mark only: a footnote run carries no text, so no link
                 # either. Unvalidated text typed on the mark is written before
                 # it rather than lost, which is what repair does.
                 if isinstance(run.get("text"), str) and run["text"] != "":
-                    plain = {k: v for k, v in run.items() if k != "footnote"}
+                    # Its comments' markers are already placed.
+                    plain = {k: v for k, v in run.items() if k not in ("footnote", "comments")}
                     xml += self._render_runs([plain])
                 xml += self._render_footnote_run(run)
                 continue
@@ -1846,7 +1875,7 @@ class DocxWriter:
     # ─── Static parts ────────────────────────────────────────────────────
 
     @staticmethod
-    def _build_styles(doc: dict[str, Any] | None = None, footnotes: bool = False) -> str:
+    def _build_styles(doc: dict[str, Any] | None = None, footnotes: bool = False, comments: bool = False) -> str:
         heading_sizes = {1: 36, 2: 32, 3: 28, 4: 26, 5: 24, 6: 22}
         doc = doc or {}
 
@@ -1949,6 +1978,19 @@ class DocxWriter:
                 '<w:style w:type="character" w:styleId="FootnoteReference">'
                 '<w:name w:val="footnote reference"/><w:uiPriority w:val="99"/><w:unhideWhenUsed/>'
                 '<w:rPr><w:vertAlign w:val="superscript"/></w:rPr>'
+                "</w:style>"
+            )
+        # Likewise only with a comment.
+        if comments:
+            xml += (
+                '<w:style w:type="paragraph" w:styleId="CommentText">'
+                '<w:name w:val="annotation text"/><w:basedOn w:val="Normal"/><w:uiPriority w:val="99"/><w:unhideWhenUsed/>'
+                '<w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>'
+                '<w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr>'
+                "</w:style>"
+                '<w:style w:type="character" w:styleId="CommentReference">'
+                '<w:name w:val="annotation reference"/><w:uiPriority w:val="99"/><w:unhideWhenUsed/>'
+                '<w:rPr><w:sz w:val="16"/><w:szCs w:val="16"/></w:rPr>'
                 "</w:style>"
             )
 

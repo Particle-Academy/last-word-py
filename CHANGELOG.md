@@ -26,6 +26,8 @@ minor.
 
 - **Bookmarks, internal links, live fields in body text and a table of contents** (PHP 0.22.0). A run's `bookmark` names the place it marks, and `"link": "#name"` jumps to it. A run's `field` is one token (`{page}`, `{date:d MMMM yyyy}`, ...) written as a live Word field, its `text` the value shown until Word updates it. A `{"type": "toc", "levels": 3}` block is a table of contents that Word fills in when the file opens. All four read back to the same model. `validate()` refuses a repeated bookmark and a link to a missing one (`bookmark_unknown`); `validate_and_repair()` drops the name or the link and keeps the text. `describe()` adds a `Bookmarks:` line. A document using none of them writes the same bytes. See AGENTS.md.
 
+- **Review comments, with replies and resolved state** (PHP 0.22.0). The document's `comments` list holds `{id, author, initials?, date?, text, replyTo?, done?}`, and a body run's `comments` names the ones it is about; the range is those runs, and a run with `text: ""` is a point. Written as Word writes them (`word/comments.xml`, and `word/commentsExtended.xml` for a reply or a resolved thread) and read back to the same model, from Word's files too. `author` and `initials` may hold no control, bidi or zero-width characters. Limits: 10,000 comments, 32 on one run, 32,768 characters each. Every refusal carries a `code` (`comment_unanchored`, `comment_range_broken`, ...), `validate_and_repair()` fixes what it can without inventing an author, and `describe()` adds a `Comments:` line. The writer never adds a timestamp of its own. A document without comments writes the same bytes. See AGENTS.md "Review comments".
+
 ### Changed
 
 - **`validate()` lists `title` and `meta` errors before `defaultFont`, `defaultSize` and `page` ones**, the order PHP has always used. Only the order of the list changes. **Consumer action:** none, unless you compared the list positionally.
@@ -51,6 +53,8 @@ minor.
 
 - **BREAKING: a link to `"#name"` must name a bookmark in the document.** `validate()` used to accept any string, and the file then pointed at nothing. Now it is refused, and `read()` returns such a link as plain text, counted in `unrepresented` as kind `link`, from `.docx`, `.odt`, `.rtf` and `.doc` alike. **To do:** put `"bookmark": "name"` on the run to jump to, or let `validate_and_repair()` drop the link.
 - **BREAKING: `read()` returns body fields and tables of contents as such.** A PAGE, NUMPAGES, DATE, AUTHOR ... field in body text is a run with `field`, where it used to be merged into the text around it, and a TOC is one `toc` block, where it used to be its cached entries as paragraphs. Bookmarks appear on runs. **To do:** if you compare or join runs, expect a paragraph with a field to have more of them; if you switch on block types, accept `toc`.
+
+- **`read()` returns a file's review comments** as `comments`, on the document and on the runs they are about, where it used to drop them. Runs either side of a comment's edge are no longer merged. **To do:** if writing a read document back must not carry the review along, remove `comments` from the document and from every run first.
 
 ### Fixed
 

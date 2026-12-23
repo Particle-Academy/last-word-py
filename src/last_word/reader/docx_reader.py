@@ -64,6 +64,7 @@ from ..schema.schema import Schema
 from ..writer import template_section
 from ..writer.docx_writer import SDT_TAG_CODE, SDT_TAG_QUOTE, split_columns
 from . import chart_reader
+from .docx_comments import DocxComments
 
 #: w:highlight named colors -> hex.
 HIGHLIGHT_COLORS: dict[str, str] = {
@@ -417,6 +418,8 @@ class DocxReader:
         self._content_width = 9360
         # How many columns the section being read has.
         self._section_columns = 1
+        # The document's review comments, or None without a comments part.
+        self._comments: DocxComments | None = None
         # Body bookmarks read so far: their names, lower-cased, and their `w:id`s.
         self._bookmarks_seen: set[str] = set()
         self._bookmark_ids: set[str] = set()
@@ -454,6 +457,8 @@ class DocxReader:
             raise RuntimeError("Could not parse word/document.xml.")
 
         body = _first_child_by_name(root, "body")
+        if body is not None and self._comments is not None:
+            self._comments.index(body)  # every range, before any block is read
 
         # Canonical title slot: docProps/core.xml dc:title. When absent, the
         # pre-0.2.0 legacy slot -- the first top-level Title-styled paragraph --
@@ -495,6 +500,11 @@ class DocxReader:
         notes = list(self._notes)
         if dropped > 0:
             notes.append({"where": "/page", "kind": "layout-not-preserved", "count": dropped})
+        if self._comments is not None:
+            comments, dropped_comments = self._comments.finish()
+            if comments:
+                doc["comments"] = comments
+            notes.extend(dropped_comments)
         if notes:
             doc["unrepresented"] = notes
         # A .dotx reads exactly like its .docx twin, and says so.
@@ -814,6 +824,7 @@ class DocxReader:
         rels_xml = archive.read("word/_rels/document.xml.rels")
         self._rels = self._parse_rels(rels_xml) if rels_xml is not None else {}
         self._load_footnotes(archive, rels_xml)
+        self._comments = DocxComments.load(archive, rels_xml)
 
         numbering_xml = archive.read("word/numbering.xml")
         self._numbering = (
@@ -1231,7 +1242,8 @@ class DocxReader:
     def _paragraph_part(self, p: ET.Element, at: ET.Element, before: bool) -> list[dict[str, Any]]:
         """What a paragraph holds before (or after) the element `at` -- the text around a
         TOC -- as the blocks it reads as: a paragraph when there is text, nothing
-        otherwise. Read from a copy of the paragraph cut at the child that holds `at`.
+        otherwise. Read from a copy of the paragraph cut at the child that holds `at`; a
+        copy, as in PHP, so a comment anchored on that text is not found, and reported.
         PHP `paragraphPart()`."""
         position = next((k for k, child in enumerate(p) if any(el is at for el in child.iter())), None)
         if position is None:
@@ -1239,7 +1251,7 @@ class DocxReader:
         cut = ET.Element(p.tag, dict(p.attrib))
         for k, child in enumerate(p):
             if k < position if before else k > position or _local(child.tag) == "pPr":
-                cut.append(child)
+                cut.append(copy.deepcopy(child))
         read = self._parse_paragraph_node(cut)
         if _plain_text(read["runs"]) == "":
             return []
@@ -1544,7 +1556,7 @@ class DocxReader:
             nonlocal text
             if text != "":
                 state["seenText"] = True
-                out.append(self._run_from(text, props, link))
+                out.append(self._run_from(text, props, link, r))
                 text = ""
 
         for node in list(r):
@@ -1559,7 +1571,7 @@ class DocxReader:
                     flush()
                     if done["token"] is not None:
                         run_props = props if done["props"] is None else done["props"]
-                        out.append({**self._run_from(done["text"], run_props, link), "field": done["token"]})
+                        out.append({**self._run_from(done["text"], run_props, link, r), "field": done["token"]})
                         state["seenText"] = True
             elif name == "t":
                 capture = None if self._in_band else _body_field_capture(state)
@@ -1587,14 +1599,21 @@ class DocxReader:
                 note = self._footnote_run(_w_attr(node, "id") or "")
                 if note is not None:
                     flush()
-                    out.append(note)
+                    ids = self._comment_ids(r)
+                    out.append({**note, "comments": ids} if ids is not None else note)
+            elif name == "commentReference":
+                # A point comment: one whose range kept no text, or had none.
+                ids = self._comments.point_at(node) if self._comments is not None else None
+                if ids is not None:
+                    flush()
+                    out.append({"text": "", "comments": ids})
             elif name == "br":
                 if _w_attr(node, "type") == "page":
                     state["pageBreak"] = True
                 elif _w_attr(node, "type") == "column":
                     # A run of its own, so the paragraph can split there.
                     flush()
-                    out.append({**self._run_from("\n", props, link), _COLUMN_MARK: True})
+                    out.append({**self._run_from("\n", props, link, r), _COLUMN_MARK: True})
                 else:
                     text += "\n"
             elif name == "tab":
@@ -1614,9 +1633,14 @@ class DocxReader:
         flush()
         return out
 
-    @staticmethod
-    def _run_from(text: str, props: dict[str, Any], link: str | None) -> dict[str, Any]:
-        """A model run from text and its run properties."""
+    def _comment_ids(self, r: ET.Element) -> list[str] | None:
+        """The comments a body run read from `r` is in the range of."""
+        if self._comments is None or self._in_band or self._in_footnote:
+            return None
+        return self._comments.ids_for(r)
+
+    def _run_from(self, text: str, props: dict[str, Any], link: str | None, r: ET.Element) -> dict[str, Any]:
+        """A model run from text and its run properties, read from `r`."""
         run: dict[str, Any] = {"text": text}
         for flag in ("bold", "italic", "underline", "strike", "code", "smallCaps"):
             if props.get(flag):
@@ -1630,6 +1654,9 @@ class DocxReader:
         for key in ("color", "highlight", "size", "font", "letterSpacing"):
             if key in props:
                 run[key] = props[key]
+        ids = self._comment_ids(r)
+        if ids is not None:
+            run["comments"] = ids
         return run
 
     @staticmethod
@@ -2471,6 +2498,9 @@ def _merge_runs(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         # A footnote run's text is always "", and it is never merged: two
         # identical footnotes in a row are two footnotes. A field is never merged
         # either, and a bookmark or a field with no text is still there.
+        if run["text"] == "" and "comments" in run and "footnote" not in run:
+            merged.append(dict(run))  # a point comment: no text, still there
+            continue
         is_note = "footnote" in run or "field" in run
         if run["text"] == "" and not is_note and "bookmark" not in run:
             continue

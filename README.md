@@ -71,6 +71,8 @@ A `Run` is an inline span: `{"text", "bold"?, "italic"?, "underline"?,
 "strike"?, "code"?, "link"?, "color"?, "highlight"?}` (colors are `#RRGGBB`).
 `"bookmark": "name"` marks a place that `"link": "#name"` jumps to, and `"field": "{page}"` makes the run a live Word field
 ([AGENTS.md](AGENTS.md#bookmarks-internal-links-fields-and-a-table-of-contents)).
+`"comments": ["c1"]` puts the run in the range of a review comment from the document's own `comments` list
+([AGENTS.md](AGENTS.md#review-comments)).
 A footnote is a run too: `{"text": "", "footnote": {"blocks": […]}}` (see
 Footnotes below).
 

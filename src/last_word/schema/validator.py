@@ -35,7 +35,7 @@ from ..helpers.php import (
     php_str,
 )
 from ..writer import template_section
-from . import run_walk
+from . import comments, run_walk
 from .schema import Schema
 
 _HEX6 = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -474,6 +474,9 @@ class Validator:
         if not is_list(doc["blocks"]):
             errors.append(_error("blocks", "blocks must be a list of block objects"))
             return errors
+
+        # Review comments: the list, and every run that anchors one.
+        errors.extend(comments.validate(doc))
 
         # Each break is judged against the document as its stretch sees it: margins
         # it inherits, on the paper it turns to.

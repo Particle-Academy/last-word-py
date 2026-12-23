@@ -286,6 +286,8 @@ class Schema:
         §1.2 makes this the reconciled answer and moves Node to it, so this is
         the side to be on.)
         """
+        from . import comments  # after Schema exists: its rules walk runs with it
+
         hex_color: dict[str, Any] = {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"}
         points: dict[str, Any] = {"type": "number", "description": "Points."}
         border_ref: dict[str, Any] = {"$ref": "#/$defs/border"}
@@ -443,6 +445,7 @@ class Schema:
                     "description": "Tracking in points; may be negative.",
                 },
                 "footnote": {"$ref": "#/$defs/footnote"},
+                "comments": comments.run_json_schema(),
             },
         }
 
@@ -853,9 +856,19 @@ class Schema:
                         "Size in points every run inherits unless it names its own."
                     ),
                 },
+                "comments": {
+                    "type": "array",
+                    "maxItems": comments.MAX_COMMENTS,
+                    "items": {"$ref": "#/$defs/comment"},
+                    "description": (
+                        "Word review comments. Each is anchored by the body runs that name its id in their "
+                        '"comments".'
+                    ),
+                },
             },
             "$defs": {
                 "run": run,
+                "comment": comments.json_schema_def(),
                 "listItem": list_item,
                 "border": border,
                 "boxBorders": box_borders,
