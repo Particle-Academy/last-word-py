@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import io
+import random
 import itertools
 import time
 import zipfile
@@ -199,7 +200,6 @@ HOSTILE = {
     "no header part": letterhead(**{"word/header1.xml": None}),
     "no document": letterhead(**{"word/document.xml": None}),
     "no styles": letterhead(**{"word/styles.xml": None}),
-    "styles that never close": letterhead(**{"word/styles.xml": "<w:styles>"}),
     "oversized header": header_with(f"<!--{'x' * 2100000}-->"),
     "oversized relationships": letterhead(header_rels=rels() + f"<!--{'x' * 2100000}-->"),
     "externally linked image": letterhead(header_rels=rels(("rId1", "image", "http://example.com/logo.png", True))),
@@ -242,7 +242,7 @@ CARRIED = {
     ],
     "the same part twice, and a type twice": [letterhead(sect=REFS + '<w:headerReference w:type="first" r:id="rId8"/><w:headerReference w:type="default" r:id="rId9x"/>'.replace("rId9x", "rId8") + "<w:titlePg/>")],
     "a field that fetches nothing": [header_with(field(" PAGE ")), header_with(field(" LINKED ", end=False))],
-    "a style id in entities": [letterhead(**{"word/styles.xml": f'<w:styles xmlns:w="{W}"><w:style w:styleId="&#72;eading3"/><w:style x:w:styleId="a" w:styleId="CodeBlock" w:x="1"/><w:stylesheet w:styleId="InlineCode"/></w:styles>'})],
+    "a style id in entities": [letterhead(**{"word/styles.xml": f'<w:styles xmlns:w="{W}"><w:style w:styleId="&#72;eading3"/><w:style w:styleId="CodeBlock" w:x="1"/><w:stylesheet w:styleId="InlineCode"/></w:styles>'})],
     "a header at the package root": [
         letterhead(header=text("x"), header_rels="", **{
             "word/_rels/document.xml.rels": rels(("rId8", "header", "/header9.xml", False), ("rId9", "footer", "footer1.xml", False)),
@@ -310,10 +310,93 @@ def test_the_letterhead_reads_back_and_nothing_of_its_body_travels():
     assert "ACME LETTERHEAD" in str(last_word.read(data)["page"]["header"])
 
 
-def test_hostile_styles_cost_linear_time():
-    # Styles are not parsed, only searched for ids, and may be megabytes.
-    for unit in ("<w:style", "<w:style w:styleId=", "<w:style xw:styleId=\"", 'w:styleId="'):
-        styles = f"<w:styles><w:style {unit * 150000}</w:styles>"
+@pytest.mark.parametrize(
+    ("name", "xml", "what"),
+    [
+        ("word/header1.xml", part("hdr", "<q:p/>"), "header"),
+        ("word/header1.xml", part("hdr", '<w:p q:id="1"/>'), "header"),
+        ("word/header1.xml", part("hdr", f'<w:p xmlns:x="{W}" w:id="1" x:id="2"/>'), "header"),
+        ("word/footer1.xml", part("ftr", "<w:p>"), "footer"),
+        ("word/styles.xml", STYLES.replace("</w:styles>", "<q:style/></w:styles>"), "styles"),
+        ("word/styles.xml", f'<w:styles xmlns:w="{W}"><w:style></w:styles>', "styles"),
+        ("word/styles.xml", f'<w:styles xmlns:w="{W}">', "styles"),
+        ("word/styles.xml", f'<w:styles xmlns:w="{W}"><w:style w:x="1" w:x="2"/></w:styles>', "styles"),
+        ("word/theme/theme1.xml", "<a:theme/>", "theme"),
+    ],
+)
+def test_a_carried_part_that_is_not_well_formed_is_refused(name: str, xml: str, what: str):
+    with pytest.raises(last_word.TemplateException, match=f"The template's {what} part is not well-formed XML."):
+        last_word.to_bytes(DOCS["plain"], template=letterhead(**{name: xml}), template_parts=ALL)
+
+
+def test_the_logo_of_a_header_at_the_package_root_is_carried():
+    raw = letterhead(header_rels="", **{
+        "word/_rels/document.xml.rels": rels(("rId8", "header", "/header9.xml", False), ("rId9", "footer", "footer1.xml", False)),
+        "header9.xml": part("hdr", LOGO),
+        "_rels/header9.xml.rels": rels(("rId1", "image", "media/logo.png", False)),
+        "media/logo.png": PNG,
+    })
+    assert _oracle.parts(last_word.to_bytes(DOCS["plain"], template=raw, template_parts=ALL))["word/media/template1.png"] == PNG
+
+
+def test_a_style_is_known_by_its_id_however_it_is_written():
+    styles = f"<w:styles xmlns:w='{W}'><w:style w:type='paragraph' w:styleId='Heading1'/><!-- <w:style w:styleId=\"Heading2\"/> --></w:styles>"
+    doc = {"blocks": [{"type": "heading", "level": n, "runs": [{"text": "h"}]} for n in (1, 2)]}
+    out = _oracle.parts(last_word.to_bytes(doc, template=letterhead(**{"word/styles.xml": styles})))["word/styles.xml"].decode()
+    assert out.count('w:styleId="Heading1"') == 0 and out.count('w:styleId="Heading2"') == 2
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        field("INCLUDE", "PICTURE x"),
+        '<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>INCLUDE<w:instrText>TEXT x</w:instrText></w:instrText></w:r></w:p>',
+        f"<w:p><w:r><w:t>{field('LINK x')}</w:t></w:r></w:p>",
+        f"<w:p><w:r><w:instrText>{field('LINK x')}</w:instrText></w:r></w:p>",
+        '<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText>' + "a " * 50 + 'INCLUDEPICT</w:instrText><w:fldChar w:fldCharType="separate"/><w:instrText>URE x</w:instrText><w:fldChar w:fldCharType="end"/></w:r></w:p>',
+    ],
+)
+def test_a_field_that_fetches_is_refused_however_its_instruction_is_split(body: str):
+    with pytest.raises(last_word.TemplateException, match="pulls content in"):
+        last_word.to_bytes(DOCS["plain"], template=header_with(body), template_parts=ALL)
+
+
+def test_a_word_that_ends_like_a_fetching_field_is_not_one():
+    instruction = "X" * 40 + "LINK"
+    mark = '<w:fldChar w:fldCharType="separate"/>'
+    body = f'<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText>{instruction}</w:instrText>{mark}<w:instrText> y</w:instrText>{mark}</w:r></w:p>'
+    last_word.to_bytes(DOCS["plain"], template=header_with(body), template_parts=ALL)
+
+
+def test_the_media_of_a_letterhead_is_limited(monkeypatch: pytest.MonkeyPatch):
+    from last_word.writer import template_section
+
+    assert (template_section.MEDIA_LIMIT, template_section.MEDIA_TOTAL_LIMIT) == (16 * 2**20, 32 * 2**20)
+
+    def write(*sizes: int) -> None:
+        noise = random.Random(1).randbytes(4096)  # an archive that packs too well is refused first
+        logos = {f"word/media/{n}.png": (PNG + noise * (size // 4096))[:size] for n, size in enumerate(sizes)}
+        header_rels = rels(*((f"rId{n + 1}", "image", f"media/{n}.png", False) for n in range(len(sizes))))
+        last_word.to_bytes({"blocks": []}, template=letterhead(header_rels=header_rels, **logos), template_parts=ALL)
+
+    mib = 2**20
+    write(16 * mib, 16 * mib)
+    for sizes in ((16 * mib + 1,), (16 * mib, 16 * mib, len(PNG))):
+        with pytest.raises(last_word.TemplateException, match="exceed the size limit"):
+            write(*sizes)
+
+
+def test_hostile_instructions_and_styles_cost_linear_time():
+    def seconds(raw: bytes) -> float:
         started = time.perf_counter()
-        last_word.to_bytes({"blocks": []}, template=letterhead(**{"word/styles.xml": styles}))
-        assert time.perf_counter() - started < 5, unit
+        last_word.to_bytes({"blocks": []}, template=raw, template_parts=ALL)
+        return time.perf_counter() - started
+
+    marks = lambda n: '<w:p><w:r><w:fldChar w:fldCharType="begin"/>' + '<w:instrText>abcdefgh </w:instrText><w:fldChar w:fldCharType="separate"/>' * n + "</w:r></w:p>"  # noqa: E731
+    deep = "<w:instrText>" * 240 + "x" * 500000 + "</w:instrText>" * 240
+    for raw in (
+        header_with(marks(20000)),
+        header_with(f'<w:p><w:r><w:fldChar w:fldCharType="begin"/>{deep}</w:r></w:p>'),
+        letterhead(**{"word/styles.xml": f'<w:styles xmlns:w="{W}">' + '<w:style w:styleId="a"/>' * 100000 + "</w:styles>"}),
+    ):
+        assert seconds(raw) < 10

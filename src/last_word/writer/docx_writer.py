@@ -126,7 +126,8 @@ SDT_TAG_BAND = "lastword:band"
 FIXED_DATE_TIME = (1980, 1, 1, 0, 0, 0)
 
 _DATA_URL_RE = re.compile(r"^data:image/(png|jpe?g);base64,(.+)$", re.DOTALL)
-_HEX6_RE = re.compile(r"^#([0-9A-Fa-f]{6})$")
+_P_PR_TAG = re.compile(r"</?w:pPr>")
+_HEX6_RE = re.compile(r"^#([0-9A-Fa-f]{6})\Z")
 
 #: Page sizes in twips (1/1440in), portrait.
 PAGE_SIZES: dict[str, tuple[int, int]] = {
@@ -231,11 +232,22 @@ def _border_edge_xml(tag: str, border: dict[str, Any]) -> str:
     style = border.get("style") if isinstance(border.get("style"), str) else "single"
     if style == "none":
         return f'<w:{tag} w:val="nil"/>'
+    style = style if style in Schema.BORDER_STYLES else "single"  # a document never validated
     raw = border.get("width")
     width = php_float(raw) if is_numeric(raw) else 0.5
     sz = max(2, min(96, php_int_round(width * 8)))
     color = _hex(border.get("color")) or "auto"
-    return f'<w:{tag} w:val="{style}" w:sz="{sz}" w:space="0" w:color="{color}"/>'
+    return f'<w:{tag} w:val="{xml_attr(style)}" w:sz="{sz}" w:space="0" w:color="{color}"/>'
+
+
+def _after_properties(xml: str, at: int) -> int:
+    """Where the `w:pPr` that opens at `at` ends. A tracked formatting change holds another."""
+    depth = 0
+    for tag in _P_PR_TAG.finditer(xml, at):
+        depth += -1 if tag.group().startswith("</") else 1
+        if depth == 0:
+            return tag.end()
+    raise AssertionError("an unclosed w:pPr")
 
 
 def _borders_xml(wrapper: str, borders: Any, edges: tuple[str, ...]) -> str:
@@ -1410,7 +1422,7 @@ class DocxWriter:
         if content.startswith("<w:p>"):
             at = len("<w:p>")
             if content[at : at + len("<w:pPr>")] == "<w:pPr>":
-                at = content.index("</w:pPr>") + len("</w:pPr>")
+                at = _after_properties(content, at)
             content = content[:at] + mark + content[at:]
         else:
             content = '<w:p><w:pPr><w:pStyle w:val="FootnoteText"/></w:pPr>' + self.FOOTNOTE_MARK + "</w:p>" + content
@@ -1895,7 +1907,7 @@ class DocxWriter:
         """
 
         def number(value: Any) -> float | None:
-            return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+            return float(value) if Schema.is_finite_number(value) else None
 
         col = self._content_width * EMU_PER_TWIP
         width_px = number(block.get("widthPx"))

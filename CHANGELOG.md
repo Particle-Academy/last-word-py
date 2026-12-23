@@ -49,6 +49,8 @@ minor.
   theme and, when asked, on its letterhead, header and footer parts copied byte for byte.
   The document's own bands and page settings win. A template that cannot be used or carried
   safely raises the new `TemplateException` and never falls back to the built-in look.
+  That includes a header, footer, styles or theme part that is not strictly well-formed XML,
+  one with a prefix it never declares among them.
   Without a template the output is byte for byte what it was. Ports PHP's `template`,
   `templateParts` and `templateFirstPageOnly`; the seven conformance rows this port skipped
   now run.
@@ -91,6 +93,8 @@ minor.
 ### Fixed
 
 - **A number no integer can hold no longer stops a read.** A page size, column count or font size such as `1e999` in a `.docx` or `.odt` raised `OverflowError` out of `read()`; it now saturates, as PHP's `(int)` does. The same went for a heading level of `Infinity` in `validate()` and `"1e999"` in `validate_and_repair()`. Only ASCII digits count as numbers now, as in PHP. **Consumer action:** none.
+
+- **Characters XML cannot hold no longer make a file unreadable.** U+0000 to U+001F (but for tab and line breaks), lone surrogates, U+FFFE and U+FFFF are dropped from every text and attribute as it is written. **Consumer action:** none.
 
 - A picture whose base64 leaves its padding off is written, as PHP writes it, instead of
   turning into its alt text.

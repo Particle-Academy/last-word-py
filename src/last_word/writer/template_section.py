@@ -26,7 +26,7 @@ The same limits and `looks_like()` hold a `{blocks}` header's pictures.
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Iterator
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
@@ -71,6 +71,8 @@ _REL_PREFIX = "http://schemas.openxmlformats.org/officeDocument/2006/relationshi
 
 #: Fields that pull content from outside the document when updated.
 _FETCHING_FIELDS = re.compile(r"\b(?:INCLUDEPICTURE|INCLUDETEXT|LINK|DDE|DDEAUTO|IMPORT)\b", re.ASCII | re.IGNORECASE)
+#: Characters in the longest of those names.
+_LONGEST_FIELD = 14
 _OUTSIDE = re.compile(r"(?:[a-z][a-z0-9+.\-]*:|//|\\)", re.ASCII | re.IGNORECASE)
 _SCHEME = re.compile(r"[a-z][a-z0-9+.\-]*:", re.ASCII | re.IGNORECASE)
 _WEB_OR_MAIL = re.compile(r"(?:https?://|mailto:)", re.ASCII | re.IGNORECASE)
@@ -108,7 +110,7 @@ class TemplateSection:
         document_xml = archive.read("word/document.xml")
         if document_xml is None:
             raise TemplateException("The template has no word/document.xml, so it has no section to take.")
-        sect_pr = _body_sect_pr(_dom(document_xml, "word/document.xml"))
+        sect_pr = _body_sect_pr(checked(document_xml, "word/document.xml"))
 
         out = cls()
         out.first_page_only = first_page_only
@@ -192,7 +194,7 @@ class _Carrier:
             raise TemplateException(f"The template's {kind} part is missing from the package.")
         if len(xml) > PART_LIMIT:
             raise TemplateException(f"The template's {kind} part is larger than {PART_LIMIT} bytes.")
-        root = _dom(xml, kind)
+        root = checked(xml, kind)
         if root.tag != _W + ("hdr" if kind == "header" else "ftr"):
             raise TemplateException(f"The template's {kind} part is not a WordprocessingML {kind}.")
         _refuse_fetching_content(root, kind)
@@ -206,7 +208,7 @@ class _Carrier:
         rels = _rels(self._archive, f"{source[:slash + 1]}_rels/{source[slash + 1:]}.rels")
         if not used <= rels.keys():
             raise TemplateException(f"The template's {kind} part uses a relationship its package does not declare.")
-        base = source[: max(slash, 0) + 1]
+        base = source[: slash + 1]  # "" for a part at the root of the package
         out = "".join(self._relationship(rid, rel, base, kind) for rid, rel in rels.items())
         wrapped = f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{out}</Relationships>'
         return {"xml": xml, "rels": xml_declaration() + wrapped if out else None}
@@ -245,33 +247,70 @@ def media_number(path: str) -> int:
     return int(path[len("word/media/template") :].partition(".")[0])
 
 
-def _refuse_fetching_content(root: ET.Element, kind: str) -> None:
-    def check(instruction: str) -> None:
-        if _FETCHING_FIELDS.search(instruction):
-            raise TemplateException(f"The template's {kind} has a field that pulls content in from outside the document.")
+class _Instruction:
+    """An open complex field's instruction, looked at as it grows. Each piece is looked at
+    once, with just enough before it to see a name split over two."""
 
-    # The complex fields open at this point, each the pieces of its instruction so far.
-    fields: list[list[str]] = []
-    for el in root.iter():
+    def __init__(self) -> None:
+        self._seen = ""
+        self._new: list[str] = []
+
+    def add(self, text: str) -> None:
+        self._new.append(text)
+
+    def fetches(self) -> bool:
+        text = self._seen + "".join(self._new)
+        found = bool(self._new) and _FETCHING_FIELDS.search(text, 1 if len(self._seen) > _LONGEST_FIELD else 0) is not None
+        self._seen, self._new = text[-_LONGEST_FIELD - 1 :], []
+        return found
+
+
+def _field_nodes(root: ET.Element) -> Iterator[ET.Element | str]:
+    """Every element, and every piece of text inside a `w:instrText`, in document order and
+    each once, however deep instructions nest."""
+    stack: list[tuple[ET.Element | str, bool]] = [(root, False)]
+    while stack:
+        node, inside = stack.pop()
+        yield node
+        if isinstance(node, str):
+            continue
+        inside = inside or node.tag == _W + "instrText"
+        for child in reversed(node):
+            if inside and child.tail:
+                stack.append((child.tail, inside))
+            stack.append((child, inside))
+        if inside and node.text:
+            stack.append((node.text, inside))
+
+
+def _refuse_fetching_content(root: ET.Element, kind: str) -> None:
+    fields: list[_Instruction] = []  # the complex fields open at this point
+
+    def refuse() -> None:
+        raise TemplateException(f"The template's {kind} has a field that pulls content in from outside the document.")
+
+    for el in _field_nodes(root):
+        if isinstance(el, str):
+            if fields:
+                fields[-1].add(el)
+            continue
         for name, value in el.attrib.items():
             if _local(name).lower() in ("src", "href") and _OUTSIDE.match(php_trim(value)):
                 raise TemplateException(f"The template's {kind} carries a direct link to an outside resource.")
         if el.tag == _W + "fldSimple":
-            check(el.get(_W + "instr", ""))
+            if _FETCHING_FIELDS.search(el.get(_W + "instr", "")):
+                refuse()
         elif el.tag == _W + "fldChar":
             char = el.get(_W + "fldCharType")
             if char == "begin":
-                fields.append([])
-            elif char == "end" and fields:
-                check("".join(fields.pop()))
-            elif char == "separate" and fields:
-                # Joined once: a part may hold any number of these for one field.
-                fields[-1] = ["".join(fields[-1])]
-                check(fields[-1][0])
-        elif el.tag == _W + "instrText" and fields:
-            fields[-1].append("".join(el.itertext()))
-    for pieces in fields:
-        check("".join(pieces))
+                fields.append(_Instruction())
+            elif char in ("separate", "end") and fields:
+                if fields[-1].fetches():
+                    refuse()
+                if char == "end":
+                    fields.pop()
+    if any([field.fetches() for field in fields]):
+        refuse()
 
 
 def looks_like(ext: str, data: bytes) -> bool:
@@ -330,7 +369,7 @@ def _geometry(sect_pr: ET.Element) -> dict[str, Any]:
 
 def _even_and_odd(archive: SourceArchive) -> bool:
     xml = archive.read("word/settings.xml")
-    return xml is not None and _is_on(_dom(xml, "settings").find(_W + "evenAndOddHeaders"))
+    return xml is not None and _is_on(checked(xml, "settings").find(_W + "evenAndOddHeaders"))
 
 
 def _is_on(el: ET.Element | None) -> bool:
@@ -349,7 +388,7 @@ def _rels(archive: SourceArchive, path: str) -> dict[str, dict[str, Any]]:
     if len(xml) > PART_LIMIT:
         raise TemplateException("A relationship part in the template is too large.")
     out: dict[str, dict[str, Any]] = {}
-    for el in _dom(xml, "relationships").iter():
+    for el in checked(xml, "relationships").iter():
         if _local(el.tag) != "Relationship":
             continue
         rid = el.get("Id", "")
@@ -394,7 +433,9 @@ def _resolve(base: str, target: str) -> str:
 # ─── XML ─────────────────────────────────────────────────────────────────
 
 
-def _dom(xml: bytes, what: str) -> ET.Element:
+def checked(xml: bytes, what: str) -> ET.Element:
+    """A template part's root element; `TemplateException` when it declares a DOCTYPE or is not
+    well-formed, undeclared prefixes included."""
     if part_xml.declares_doctype(xml):
         raise TemplateException(f"The template's {what} part declares a DOCTYPE, which is refused.")
     root = part_xml.parse(xml)
