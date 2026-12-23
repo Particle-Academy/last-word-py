@@ -61,6 +61,7 @@ unions — exactly what an agent emits:
 | code | `{"type": "code", "language"?, "text"}` |
 | quote | `{"type": "quote", "blocks": […]}` |
 | image | `{"type": "image", "src": "data:image/png;base64,…", "widthPx"?, "heightPx"?, "alt"?}` |
+| image, by name | `{"type": "image", "src": "image:logo"}`, for an image your code registered: `to_bytes(doc, images={"logo": png_bytes})` ([AGENTS.md](AGENTS.md#named-images)) |
 | chart | `{"type": "chart", "option": <ECharts option>, "widthPx"?, "heightPx"?, "width"? (% of column), "numberFormat"?, "alt"?}` — a native, editable Word chart (bar / column / line / pie) with an embedded workbook; `option` is the same field dark-slide's chart takes |
 | pageBreak | `{"type": "pageBreak", "page"?}` |
 | columnBreak | `{"type": "columnBreak"}` (top level, in a stretch with columns) |

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Iterable
 from typing import Any
 
 from ..helpers.chart import SUPPORTED_TYPES as SUPPORTED_CHART_TYPES
@@ -34,7 +35,7 @@ from ..helpers.php import (
     php_round,
     php_str,
 )
-from ..writer import template_section
+from ..writer import named_images, template_section
 from . import comments, revisions, run_walk, shapes
 from .schema import Schema
 
@@ -421,7 +422,9 @@ def _too_wide(count: int, text_width: float) -> str:
 class Validator:
     """Mirrors `LastWord\\Schema\\Validator`."""
 
-    def __init__(self) -> None:
+    def __init__(self, image_names: Iterable[str] = ()) -> None:
+        # The images the host registered: `image:<name>` may only name one of these.
+        self._image_names = list(image_names)
         # Where the blocks being validated live: 'body', 'band' (a `{blocks}` header
         # or footer) or 'footnote'. Word has no footnote in either of the last two.
         self._context = "body"
@@ -933,6 +936,11 @@ class Validator:
         src = block.get("src")
         if not isinstance(src, str):
             errors.append(_error(f"{path}.src", 'image requires a string "src" data URL'))
+        elif src.startswith(named_images.PREFIX):
+            # A registered image, by name; resolved at write time.
+            name = src[len(named_images.PREFIX) :]
+            if name not in self._image_names:
+                errors.append(named_images.unknown_error(f"{path}.src", name, self._image_names))
         elif _IMAGE_SRC.match(src) is None:
             errors.append(
                 _error(

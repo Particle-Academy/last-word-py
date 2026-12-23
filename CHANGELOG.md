@@ -34,6 +34,15 @@ minor.
 
 - **Text boxes and shapes** (PHP 0.22.0). A `shape` block, `{"type": "shape", "geometry": "roundRect", "widthPx": 240, "heightPx": 96, "fill": "#FFF4D6", "outline": {"color": "#B7791F", "width": 1}, "blocks": [...]}`, is one of 40 preset shapes; with `blocks` it is a text box holding the body's own blocks. Written as the DrawingML shape Word 2010 and later reads. It is inline, or floats beside the text with an `anchor`: `{"horizontal": {"relativeTo": "margin", "align": "right"}, "vertical": {"relativeTo": "paragraph", "offset": 0}, "wrap": "square"}`, offsets in points. `read()` gives both back, from Word's DrawingML and from VML. Every refusal carries a `code` (`shape_nested`, `anchor_offset_invalid`, ...), `validate_and_repair()` never drops a box's text, and `describe()` adds a `Shapes:` line. Limits: 1,000 shapes in a document, 500 blocks and 32,768 characters in one text box. A document without shapes writes the same bytes. See AGENTS.md "Text boxes and shapes".
 
+- **Named images.** Your code registers images by name and the model places one with
+  `{"type": "image", "src": "image:logo"}`, in the body, a footnote, a text box or a header
+  or footer that holds `blocks`: `to_bytes(doc, images={"logo": png_bytes})`. An image is
+  PNG or JPEG bytes, a data URL, or `{"data", "widthPx"?, "heightPx"?, "alt"?}`. `images`
+  and `image_limits` are keyword options of `validate`, `validate_and_repair`, `to_bytes`,
+  `write`, `json_schema` and `guide`; the last two tell the model which names exist. A
+  document writes exactly the bytes it would with the image as a data URL. Bad
+  registrations raise the new `ImageRefused`, with a stable `reason`. Ports PHP 0.21.0.
+
 ### Changed
 
 - **`validate()` lists `title` and `meta` errors before `defaultFont`, `defaultSize` and `page` ones**, the order PHP has always used. Only the order of the list changes. **Consumer action:** none, unless you compared the list positionally.
@@ -63,6 +72,11 @@ minor.
 - **`read()` returns a file's review comments** as `comments`, on the document and on the runs they are about, where it used to drop them. Runs either side of a comment's edge are no longer merged. **To do:** if writing a read document back must not carry the review along, remove `comments` from the document and from every run first.
 
 - **BREAKING: `read()` returns `shape` blocks for a .docx file's text boxes and shapes**, where it used to drop them in silence, their text included. What the model cannot hold is counted in `unrepresented` (`format-approximated`, `layout-not-preserved`, `shape`, `nested-block`). **To do:** if you switch on block types, accept `shape`; if you only want the text, put each shape's `blocks` in its place. A file read before lost its text box text, so read the original again.
+
+- **An image `src` starting `image:` is now a named image.** One naming no registered image
+  is refused with `code: "image_unknown"` (it was the general bad-`src` error before), and
+  `validate_and_repair()` keeps the block instead of dropping it, so the result stays
+  `ok: False` until the name is corrected. If you never emit such a `src`, do nothing.
 
 ### Fixed
 

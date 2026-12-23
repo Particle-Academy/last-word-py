@@ -453,6 +453,36 @@ inline (`wp:inline`); present, even `{}`, it floats (`wp:anchor`).
   type) and last-word-ui draws nothing for one: hand them a document with shapes
   only after replacing each shape with its `blocks`.
 
+## Named images
+
+Your code registers images by name, and the model places one without ever holding its
+bytes. That is how a letterhead carries the real logo.
+
+```python
+images = {
+    "logo": png_bytes,  # PNG or JPEG bytes, or a data URL
+    "seal": {"data": jpeg_bytes, "widthPx": 150, "heightPx": 50, "alt": "Acme Ltd"},
+}
+doc = {
+    "page": {"header": {"blocks": [{"type": "image", "src": "image:logo"}]}},
+    "blocks": [{"type": "image", "src": "image:seal", "widthPx": 60}],
+}
+data = last_word.to_bytes(doc, images=images)
+```
+
+- **Where:** the body, a footnote, a text box, and a header or footer that holds `blocks`.
+- **The block wins:** its own `alt` replaces the registered one, and setting either
+  dimension ignores both registered ones, so the image keeps its shape.
+- **Tell the model:** `guide(images=...)` appends the list of names, and
+  `json_schema(images=...)` makes the image `src` take exactly those names.
+- **`validate()`, `validate_and_repair()`, `to_bytes()` and `write()`** all take `images`.
+  A name nobody registered is an error with `code: "image_unknown"`; repair keeps the block,
+  so the model can correct the name.
+- **Limits** are set with `image_limits={"maxBytes", "maxWidthPx", "maxHeightPx",
+  "maxImages"}`: 5 MiB, 4096 px each way and 32 images by default. A bad registration raises
+  `last_word.ImageRefused`; branch on its `reason` (`image_too_large`,
+  `image_type_unsupported`, `image_name_invalid`, ...).
+
 ## Agent guide
 
 Building a document with an LLM? `last_word.guide()` returns the guide to give

@@ -18,7 +18,7 @@ and must not be copied here.
 ```
 src/last_word/__init__.py        public façade re-exports
 src/last_word/agent.py           the Agent surface, as module-level functions
-src/last_word/exceptions.py      SchemaException, UnsupportedFormatException, ArchiveRefused, OfficeTemplateRefused
+src/last_word/exceptions.py      SchemaException, UnsupportedFormatException, ArchiveRefused, ImageRefused, OfficeTemplateRefused
 src/last_word/cli.py             `last-word template:convert` (PHP: src/Cli.php + bin/last-word); __main__.py runs it
 src/last_word/archive/source_archive.py   bounded zip validation before any read (PHP Archive/SourceArchive, Node zip/source-archive.ts)
 src/last_word/archive/office_template.py  .dotx/.ott classification + template:convert (PHP Archive/OfficeTemplate)
@@ -190,6 +190,7 @@ peers' (`.ai/knowledge/last-word-spec.md`, and `documents.md` §5.4 for 9–11):
 | `test_bookmarks_fields.py` | bookmarks, internal links, body fields and the toc: every public function and other producers' markup against PHP |
 | `test_comments.py` | review comments, replies and resolved state: every public function and other producers' parts against PHP |
 | `test_tracked_changes.py` | `revision` on runs and paragraphs; the accept, preserve and refuse reads of other producers' files, against PHP |
+| `test_named_images.py` | Images registered by name, against the fixture the PHP and Node packages share (its sha256 is pinned) |
 | `test_shapes.py` | `shape` blocks, text boxes and `anchor`; DrawingML, VML and `mc:AlternateContent` from other producers, against PHP |
 | `test_columns.py` | text columns, column breaks and continuous breaks: every public function and other producers' `w:cols` against PHP |
 | `test_page_decoration.py` | `page.background` / `page.border`, every public function compared with PHP's through `tests/_model_parity.py` |

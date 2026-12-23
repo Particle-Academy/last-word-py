@@ -51,6 +51,7 @@ from .agent import (
 )
 from .exceptions import (
     ArchiveRefused,
+    ImageRefused,
     OfficeTemplateRefused,
     SchemaException,
     TrackedChangesRefused,
@@ -100,6 +101,7 @@ __all__ = [
     "DocxReader",
     "DocxWriter",
     "FromMarkdown",
+    "ImageRefused",
     "OdtReader",
     "OfficeTemplateRefused",
     "TrackedChangesRefused",

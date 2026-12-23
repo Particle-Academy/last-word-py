@@ -38,6 +38,7 @@ from ..helpers.php import (
     php_truthy,
 )
 from ..helpers.chart import label as chart_label
+from ..writer.named_images import PREFIX
 from . import anchor as anchors
 from . import comments, revisions, run_walk, shapes
 from ._numbers import finite
@@ -730,7 +731,9 @@ class Repairer:
 
     def _repair_image(self, block: dict[str, Any], path: str) -> dict[str, Any] | None:
         src = block.get("src")
-        if not isinstance(src, str) or _IMAGE_SRC.match(src) is None:
+        # A named image is kept: whether the name is registered is for validation to say,
+        # with `image_unknown`, not for repair to settle by dropping the image.
+        if not isinstance(src, str) or not (src.startswith(PREFIX) or _IMAGE_SRC.match(src)):
             self._note(f"{path}.src", "dropped image without a usable PNG/JPEG data URL src")
             return None
         for dim in ("widthPx", "heightPx"):

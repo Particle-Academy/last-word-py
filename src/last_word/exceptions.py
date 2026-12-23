@@ -52,6 +52,22 @@ class ArchiveRefused(RuntimeError):
         self.reason = reason
 
 
+class ImageRefused(ValueError):
+    """A named image the HOST registered (`images` / `image_limits`) was refused.
+
+    Mirrors PHP `LastWord\\Exceptions\\ImageRefused`. Branch on `reason`, a stable code:
+    `image_option_invalid`, `image_name_invalid`, `image_data_invalid`,
+    `image_type_unsupported`, `image_too_large`, `image_dimensions_unreadable`,
+    `image_dimensions_too_large`, `image_count_exceeded`, `image_limits_invalid`. `image`
+    is the name it was registered under, when there is a valid one.
+    """
+
+    def __init__(self, reason: str, message: str, image: str | None = None) -> None:
+        super().__init__(f"Image refused ({reason}): {message}")
+        self.reason = reason
+        self.image = image
+
+
 class TrackedChangesRefused(RuntimeError):
     """A .docx read with `refuse_tracked_changes` holds revision markup.
 

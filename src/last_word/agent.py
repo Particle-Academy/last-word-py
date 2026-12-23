@@ -42,6 +42,7 @@ from .schema.repairer import Repairer
 from .schema.schema import Schema
 from .schema.validator import Validator
 from .writer.docx_writer import DocxWriter
+from .writer.named_images import NamedImages
 
 
 def _installed_version() -> str:
@@ -75,23 +76,34 @@ VERSION = _installed_version()
 # on that. `re.ASCII` keeps the two counting the same things.
 _WHITESPACE_RUN = re.compile(r"\s+", re.ASCII)
 
+#: Images by name, each PNG or JPEG bytes, a data URL, or `{data, widthPx?, heightPx?, alt?}`.
+Images = dict[str, Any] | None
+ImageLimits = dict[str, int] | None
+
 _INVALID = (
     "Document failed schema validation. "
     "Call validate_and_repair() for a recoverable form."
 )
 
 
-def validate(doc: Any) -> list[dict[str, str]]:
+def validate(doc: Any, *, images: Images = None, image_limits: ImageLimits = None) -> list[dict[str, str]]:
     """Validate a document without writing anything.
 
     Returns a structured error list -- empty when the document is valid. Pass
     the JSON Schema from `json_schema()` to your LLM tool registration to give
     the agent field-level hints up front.
+
+    `images` and `image_limits`, as `to_bytes()` takes them, check an `image:<name>` src
+    against the images the host registered. A bad registration raises `ImageRefused`.
     """
-    return Validator().validate(doc)
+    return _validator(NamedImages.from_options(images, image_limits)).validate(doc)
 
 
-def validate_and_repair(doc: Any) -> dict[str, Any]:
+def _validator(named: NamedImages | None) -> Validator:
+    return Validator(named.names() if named is not None else [])
+
+
+def validate_and_repair(doc: Any, *, images: Images = None, image_limits: ImageLimits = None) -> dict[str, Any]:
     """Validate + apply heuristic repairs.
 
     Returns:
@@ -107,13 +119,17 @@ def validate_and_repair(doc: Any) -> dict[str, Any]:
 
     Built for agentic feedback loops: hand the agent back the errors when not
     ok, so it can correct its next emission.
+
+    `images` and `image_limits`: see `validate()`. Repair never drops a named image, so an
+    unknown name leaves `ok=False` with an `image_unknown` error to correct.
     """
-    errors = validate(doc)
+    validator = _validator(NamedImages.from_options(images, image_limits))
+    errors = validator.validate(doc)
     if not errors:
         return {"ok": True, "schema": doc, "errors": []}
 
     repaired = Repairer().repair(doc)
-    remaining = validate(repaired["doc"])
+    remaining = validator.validate(repaired["doc"])
 
     return {
         "ok": not remaining,
@@ -122,33 +138,52 @@ def validate_and_repair(doc: Any) -> dict[str, Any]:
     }
 
 
-def to_bytes(doc: dict[str, Any]) -> bytes:
+def _writable(doc: dict[str, Any], images: Images, image_limits: ImageLimits) -> dict[str, Any]:
+    """The document the writer is given: validated, its named images resolved into data
+    URLs, and validated once more, because a header's image bytes count towards its limits
+    whether they came as a name or not."""
+    named = NamedImages.from_options(images, image_limits)
+    validator = _validator(named)
+    errors = validator.validate(doc)
+    if not errors and named is not None:
+        doc = named.resolve(doc)
+        errors = validator.validate(doc)
+    if errors:
+        raise SchemaException(_INVALID, errors)
+    return doc
+
+
+def to_bytes(doc: dict[str, Any], *, images: Images = None, image_limits: ImageLimits = None) -> bytes:
     """Return the DOCX bytes for a document.
 
     Raises `SchemaException` on validation errors -- call
     `validate_and_repair()` first for a recoverable form.
 
     Deterministic: the same document always yields the same bytes.
+
+    `images` registers images by name -- PNG or JPEG bytes, a data URL, or `{"data": ...,
+    "widthPx"?, "heightPx"?, "alt"?}` -- and the document places one with `{"type":
+    "image", "src": "image:logo"}`, in the body, a footnote, or a header or footer that
+    holds `blocks`. `image_limits` changes the defaults `{"maxBytes": 5242880,
+    "maxWidthPx": 4096, "maxHeightPx": 4096, "maxImages": 32}`. A bad registration raises
+    `ImageRefused`.
     """
-    errors = validate(doc)
-    if errors:
-        raise SchemaException(_INVALID, errors)
-    return DocxWriter().to_bytes(doc)
+    return DocxWriter().to_bytes(_writable(doc, images, image_limits))
 
 
-def write(doc: dict[str, Any], path: str | os.PathLike[str]) -> dict[str, Any]:
+def write(
+    doc: dict[str, Any], path: str | os.PathLike[str], *, images: Images = None, image_limits: ImageLimits = None
+) -> dict[str, Any]:
     """Write a document to disk as a DOCX file.
 
     **Synchronous**, unlike the Node mirror -- its `write` is async only because
     browsers have no synchronous filesystem, and that constraint does not exist
     here. Returns `{"path": …, "bytes": …, "blocks": …}`.
 
-    Raises `SchemaException` on validation errors.
+    Raises `SchemaException` on validation errors. `images` and `image_limits`: see
+    `to_bytes()`.
     """
-    errors = validate(doc)
-    if errors:
-        raise SchemaException(_INVALID, errors)
-    return DocxWriter().write(doc, path)
+    return DocxWriter().write(_writable(doc, images, image_limits), path)
 
 
 def read(
@@ -445,9 +480,11 @@ def from_markdown(markdown: str) -> dict[str, Any]:
     return FromMarkdown().convert(markdown)
 
 
-def json_schema() -> dict[str, Any]:
-    """JSON Schema export for LLM tool-use registration."""
-    return Schema.json_schema()
+def json_schema(*, images: Images = None, image_limits: ImageLimits = None) -> dict[str, Any]:
+    """JSON Schema export for LLM tool-use registration. With `images` registered, the image
+    block's `src` takes exactly those names; without, the schema is unchanged."""
+    named = NamedImages.from_options(images, image_limits)
+    return Schema.json_schema() if named is None else named.patch_schema(Schema.json_schema())
 
 
 def version() -> str:
@@ -597,9 +634,13 @@ def _collect_runs(runs: Any, text: list[str]) -> None:
             text.append(run["text"])
 
 
-def guide() -> str:
+def guide(*, images: Images = None, image_limits: ImageLimits = None) -> str:
     """The agent guide: what makes this kind of file professional, and the schema
     idioms that produce it. Give it to a model with the schema; it works with any
     agent loop. Byte-identical to the PHP package's agent-guide/professional-documents.md
-    (tests/test_agent_guide.py pins the hash)."""
-    return resources.files(__package__).joinpath("agent_guide.md").read_text("utf-8")
+    (tests/test_agent_guide.py pins the hash). With `images` registered, a section listing
+    their names, types, sizes and alt text is appended, so the model places them rather
+    than inventing images."""
+    named = NamedImages.from_options(images, image_limits)
+    text = resources.files(__package__).joinpath("agent_guide.md").read_text("utf-8")
+    return text if named is None else text + named.guide_section()
