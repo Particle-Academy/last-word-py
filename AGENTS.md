@@ -509,6 +509,14 @@ works with any agent loop, and is the same text as the PHP and Node packages'
 
 - **Invalid input raises `last_word.SchemaException`**, carrying the same
   structured `errors` list as `validate()`.
+- **Blocks nest only so deep** (`nesting_too_deep`): the quotes (2 each), tables
+  (3) and text boxes (9) around a block may add up to 240, so 120 quotes or 80
+  tables. A file nested past 257 XML elements is refused when it is read.
+- **What several places of a file show may be one object** in what `read()`
+  returns: a header sections change back to, a footnote with two marks, a chart
+  drawn twice. Copy it before changing one place in Python, or use `reduce()`.
+- **`read()` repeats at most 20 MB** of headers, footers, footnotes and charts
+  shown more than once; past that, copies are left out and counted.
 - **Markdown is lossy where GFM has no syntax:** underline / colour /
   highlight, paragraph alignment and image pixel sizes are dropped on
   `to_markdown` (page breaks survive, as `<!-- pagebreak -->`).

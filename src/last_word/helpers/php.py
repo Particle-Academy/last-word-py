@@ -70,18 +70,30 @@ def is_numeric(value: Any) -> bool:
     if isinstance(value, bool):
         return False
     if isinstance(value, (int, float)):
-        return not (isinstance(value, float) and (math.isnan(value) or math.isinf(value)))
+        # An integer too long for a float is infinite in PHP, which is not a number to write.
+        return math.isfinite(php_float(value))
     if isinstance(value, str):
         return _NUMERIC_RE.match(value) is not None
     return False
 
 
+def finite_number(value: Any) -> float | None:
+    """An attribute or a model value as a finite number, else None: `1e999` is numeric to
+    PHP, and infinite."""
+    number = php_float(value) if is_numeric(value) else math.inf
+    return number if math.isfinite(number) else None
+
+
 def php_float(value: Any) -> float:
-    """PHP's `(float)` cast for the values that reach it here."""
+    """PHP's `(float)` cast for the values that reach it here. An integer too long for a
+    float is infinite, as PHP reads it."""
     if isinstance(value, bool):
         return 1.0 if value else 0.0
     if isinstance(value, (int, float)):
-        return float(value)
+        try:
+            return float(value)
+        except OverflowError:
+            return math.inf if value > 0 else -math.inf
     if isinstance(value, str):
         match = re.match(r"^[ \t\n\r\v\f]*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", value, re.ASCII)
         return float(match.group(0)) if match else 0.0
@@ -108,9 +120,12 @@ def php_str(value: Any) -> str:
         return "1"
     if isinstance(value, str):
         return value
-    if isinstance(value, int):
+    if isinstance(value, int) and -(2**63) <= value < 2**63:
         return str(value)
-    if isinstance(value, float):
+    if isinstance(value, (int, float)):  # a larger whole number is a float, as in PHP
+        value = php_float(value)
+        if not math.isfinite(value):
+            return "NAN" if math.isnan(value) else "INF" if value > 0 else "-INF"
         if value == int(value) and abs(value) < 1e15:
             return str(int(value))
         # PHP's default `precision` ini is 14 significant digits.

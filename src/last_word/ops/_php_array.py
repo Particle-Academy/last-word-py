@@ -29,6 +29,7 @@ the writer and readers take a document shape the validator has already fixed.
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import re
@@ -61,7 +62,7 @@ def ctype_digit(value: Any) -> bool:
 
 def digits_to_int(value: str) -> int:
     """`(int) $digits` for a `ctype_digit` string: saturates at PHP_INT_MAX."""
-    return min(int(value), PHP_INT_MAX)
+    return min(int(value.lstrip("0")[:20] or "0"), PHP_INT_MAX)
 
 
 def php_key(key: Any) -> Any:
@@ -71,7 +72,7 @@ def php_key(key: Any) -> Any:
     if isinstance(key, int):
         return key
     if isinstance(key, str):
-        if _INT_KEY.fullmatch(key):
+        if len(key) <= 20 and _INT_KEY.fullmatch(key):
             number = int(key)
             if PHP_INT_MIN <= number <= PHP_INT_MAX:
                 return number
@@ -99,6 +100,31 @@ def pairs(value: Any) -> list[tuple[Any, Any]]:
             out[php_key(key)] = item
         return list(out.items())
     return []
+
+
+def copied(value: Any) -> Any:
+    """`copy.deepcopy()` of dicts, lists and what they hold, without a stack frame a level:
+    a document may nest as deep as a file may. What is one object stays one in the copy."""
+    seen: dict[int, Any] = {}
+    work: list[tuple[Any, Any]] = []
+
+    def one(v: Any) -> Any:
+        if type(v) not in (dict, list):
+            return v if isinstance(v, (str, int, float, type(None))) else copy.deepcopy(v)
+        if id(v) not in seen:
+            seen[id(v)] = {} if type(v) is dict else []
+            work.append((v, seen[id(v)]))
+        return seen[id(v)]
+
+    result = one(value)
+    while work:
+        source, target = work.pop()
+        if type(source) is dict:
+            for key, v in source.items():
+                target[key] = one(v)
+        else:
+            target.extend(map(one, source))
+    return result
 
 
 def is_list_pairs(items: list[tuple[Any, Any]]) -> bool:

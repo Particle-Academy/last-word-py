@@ -50,8 +50,10 @@ from __future__ import annotations
 
 import base64
 import copy
-import posixpath
+import hashlib
+import json
 import math
+import posixpath
 import re
 from typing import Any, Callable, Iterator
 from xml.etree import ElementTree as ET
@@ -59,8 +61,9 @@ from xml.etree import ElementTree as ET
 from ..archive import office_template, part_xml
 from ..archive.source_archive import SourceArchive
 from ..helpers.chart import DEFAULT_ASPECT
-from ..helpers.php import is_numeric, php_float, php_int, php_int_round, php_round, php_trim
+from ..helpers.php import finite_number, is_numeric, php_int, php_int_round, php_round, php_trim
 from ..exceptions import TrackedChangesRefused
+from ..schema import borders as border_rules
 from ..schema import revisions, shapes
 from ..schema.schema import Schema
 from ..writer import template_section
@@ -101,13 +104,8 @@ _ORDERED_FORMATS = (
     "ordinalText",
 )
 
-_HEX6_BARE = re.compile(r"^[0-9A-Fa-f]{6}$")
-_HEADING_STYLE = re.compile(r"^Heading([1-9])$")
-
-#: How deep nested block containers (tables in quotes in cells in …) may go
-#: before the reader stops descending. Word itself refuses well before this;
-#: the cap exists so a hostile file degrades rather than exhausting the stack.
-MAX_CONTAINER_DEPTH = 64
+_HEX6_BARE = re.compile(r"^[0-9A-Fa-f]{6}\Z")
+_HEADING_STYLE = re.compile(r"^Heading([1-9])\Z")
 
 _SKIPPED_INLINE = frozenset(
     {
@@ -135,6 +133,11 @@ TABLE_EDGES = ("top", "left", "bottom", "right", "insideH", "insideV")
 #: Complex fields nested deeper than this are counted, not tracked: the stack is walked
 #: for every piece of text.
 _MAX_FIELD_DEPTH = 32
+
+#: How much a document may repeat, in bytes of the XML of what is repeated: a header sections
+#: change back to, a footnote with more than one mark, a chart drawn more than once. Here they
+#: are one object, but whatever writes the model out (as JSON, as a file) writes each of them.
+MAX_REPEATED = 20_000_000
 
 #: The deepest `mc:AlternateContent` read as markup inside a paragraph or a run. Past it the
 #: markup is read as its text.
@@ -216,10 +219,27 @@ def _points_from(raw: float, per_point: float, digits: int = 3) -> float | int:
     """
     scale = 10**digits
     value = php_round(raw / per_point * scale) / scale
-    return int(value) if math.isfinite(value) and value == int(value) else value
+    if not math.isfinite(value):
+        value = raw / per_point  # too large to scale
+    return Schema.tidy_points(value)
 
 
-def _parse_border_edge(edge: ET.Element | None) -> dict[str, Any] | None:
+#: Called for a formatting value the model does not take, once per value: it is left out.
+Lose = Callable[[], None]
+
+
+def _hex(value: str | None, lose: Lose) -> str | None:
+    """A `w:color` or `w:fill` as #RRGGBB; None for none or `auto`, and for anything else,
+    which is lost."""
+    if value is None or value == "" or value.lower() == "auto":
+        return None
+    if _HEX6_BARE.match(value) is not None:
+        return "#" + value.upper()
+    lose()
+    return None
+
+
+def _parse_border_edge(edge: ET.Element | None, lose: Lose) -> dict[str, Any] | None:
     """One border edge back into the model.
 
     Defaults are NOT surfaced: ``style`` only when it is not ``single``,
@@ -235,23 +255,28 @@ def _parse_border_edge(edge: ET.Element | None) -> dict[str, Any] | None:
     out: dict[str, Any] = {}
     if val != "single":
         out["style"] = val
-    sz = _w_attr(edge, "sz")
-    if is_numeric(sz):
-        out["width"] = _points_from(php_float(sz), 8)
-    color = _w_attr(edge, "color")
-    if isinstance(color, str) and _HEX6_BARE.match(color) is not None:
-        out["color"] = "#" + color.upper()
+    sz = finite_number(_w_attr(edge, "sz"))
+    if sz is not None:
+        out["width"] = _points_from(sz, 8)
+    color = _hex(_w_attr(edge, "color"), lose)
+    if color is not None:
+        out["color"] = color
     return out
 
 
-def _parse_borders(container: ET.Element | None, edges: tuple[str, ...]) -> dict[str, Any] | None:
+def _parse_borders(container: ET.Element | None, edges: tuple[str, ...], lose: Lose) -> dict[str, Any] | None:
+    """A border container back into the model, less each value it does not take: a style no
+    border has (thick, wave ...) leaves a single line."""
     if container is None:
         return None
-    out: dict[str, Any] = {}
+    found: dict[str, Any] = {}
     for edge in edges:
-        border = _parse_border_edge(_first_child_by_name(container, edge))
+        border = _parse_border_edge(_first_child_by_name(container, edge), lose)
         if border is not None:
-            out[edge] = border
+            found[edge] = border
+    out, dropped = border_rules.clean(found)
+    for _ in range(dropped):
+        lose()
     return out or None
 
 
@@ -264,9 +289,9 @@ def _parse_sides(container: ET.Element | None) -> dict[str, Any] | None:
         node = _first_child_by_name(container, side)
         if node is None:
             continue
-        w = _w_attr(node, "w")
-        if is_numeric(w):
-            out[side] = _points_from(php_float(w), 20)
+        w = finite_number(_w_attr(node, "w"))
+        if w is not None:
+            out[side] = _points_from(w, 20)
     return out or None
 
 
@@ -287,8 +312,9 @@ def _is_default_cell_margins(sides: dict[str, Any]) -> bool:
     return sides == {"top": 3, "left": 5.4, "bottom": 3, "right": 5.4}
 
 
-def _parse_page(sect_pr: ET.Element | None) -> dict[str, Any] | None:
-    """Section geometry back into the model, defaults omitted."""
+def _parse_page(sect_pr: ET.Element | None, lose: Lose) -> dict[str, Any] | None:
+    """Section geometry back into the model, defaults omitted. A header or footer distance
+    less than none is lost."""
     if sect_pr is None:
         return None
     out: dict[str, Any] = {}
@@ -313,22 +339,27 @@ def _parse_page(sect_pr: ET.Element | None) -> dict[str, Any] | None:
         # document read before the distances were read reads the same.
         # Schema.page_margins() fills the defaults back in for a viewer.
         for side in (*BOX_EDGES, "header", "footer"):
-            value = _w_attr(pg_mar, side)
-            default = 720 if side in ("header", "footer") else 1440
-            if is_numeric(value) and php_int(value) != default:
-                margins[side] = _points_from(php_float(value), 20)
+            value = finite_number(_w_attr(pg_mar, side))
+            distance = side in ("header", "footer")  # from the paper's edge
+            if value is None or php_int(value) == (720 if distance else 1440):
+                continue
+            if distance and value < 0:
+                lose()
+            else:
+                margins[side] = _points_from(value, 20)
     if margins:
         out["margins"] = margins
 
     return out or None
 
 
-def _parse_page_decoration(sect_pr: ET.Element, document: ET.Element | None) -> dict[str, Any]:
+def _parse_page_decoration(sect_pr: ET.Element, document: ET.Element | None, lose: Lose) -> dict[str, Any]:
     """`w:background` (the page colour) and `w:pgBorders` back into `page.background`
     / `page.border`: inset from the page edge to the outside of the frame, width across
     the whole frame. Defaults (single, 0.5pt, black, 24pt) are not surfaced, as for
     table borders. A frame whose four edges differ is not one this model can hold, so
-    it is not read. PHP `parsePageDecoration()`.
+    it is not read; one that leaves no room inside it, on the narrowest page the model
+    has (A4), is lost. PHP `parsePageDecoration()`.
     """
     out: dict[str, Any] = {}
     background = _first_child_by_name(document, "background")
@@ -362,9 +393,13 @@ def _parse_page_decoration(sect_pr: ET.Element, document: ET.Element | None) -> 
     if _w_attr(borders, "offsetFrom") == "text":
         pg_mar = _first_child_by_name(sect_pr, "pgMar")
         top = _w_attr(pg_mar, "top") if pg_mar is not None else None
-        inset = (php_float(top) if is_numeric(top) else 1440) / 20 - space - width
+        margin = finite_number(top)
+        inset = (1440 if margin is None else margin) / 20 - space - width
     else:
         inset = float(space)
+    if 2 * (max(inset, 0) + width) >= 595:
+        lose()
+        return out
 
     border: dict[str, Any] = {}
     if style != "single":
@@ -379,7 +414,7 @@ def _parse_page_decoration(sect_pr: ET.Element, document: ET.Element | None) -> 
     return out
 
 
-def _parse_paragraph_properties(p_pr: ET.Element | None) -> dict[str, Any]:
+def _parse_paragraph_properties(p_pr: ET.Element | None, lose: Lose) -> dict[str, Any]:
     """Paragraph properties back into the model.
 
     The same set ``paragraph``, ``heading`` and a list item all accept.
@@ -392,19 +427,23 @@ def _parse_paragraph_properties(p_pr: ET.Element | None) -> dict[str, Any]:
     spacing = _first_child_by_name(p_pr, "spacing")
     if spacing is not None:
         for attr, key in (("before", "spaceBefore"), ("after", "spaceAfter")):
-            value = _w_attr(spacing, attr)
-            if is_numeric(value):
-                out[key] = _points_from(php_float(value), 20)
-        line = _w_attr(spacing, "line")
-        if is_numeric(line) and _w_attr(spacing, "lineRule") == "auto":
-            out["lineHeight"] = _points_from(php_float(line), 240)
+            value = finite_number(_w_attr(spacing, attr))
+            if value is not None:
+                out[key] = _points_from(value, 20)
+        line = finite_number(_w_attr(spacing, "line"))
+        if line is not None and _w_attr(spacing, "lineRule") == "auto":
+            line_height = _points_from(line, 240)
+            if line_height > 0:
+                out["lineHeight"] = line_height
+            else:
+                lose()
 
     ind = _first_child_by_name(p_pr, "ind")
     if ind is not None:
         for attr, key in (("left", "indentLeft"), ("right", "indentRight")):
-            value = _w_attr(ind, attr)
-            if is_numeric(value):
-                out[key] = _points_from(php_float(value), 20)
+            value = finite_number(_w_attr(ind, attr))
+            if value is not None:
+                out[key] = _points_from(value, 20)
 
     keep_next = _first_child_by_name(p_pr, "keepNext")
     if keep_next is not None and _toggle_on(_w_attr(keep_next, "val")):
@@ -412,11 +451,11 @@ def _parse_paragraph_properties(p_pr: ET.Element | None) -> dict[str, Any]:
 
     shd = _first_child_by_name(p_pr, "shd")
     if shd is not None:
-        fill = _w_attr(shd, "fill")
-        if isinstance(fill, str) and _HEX6_BARE.match(fill) is not None:
-            out["shading"] = "#" + fill.upper()
+        fill = _hex(_w_attr(shd, "fill"), lose)
+        if fill is not None:
+            out["shading"] = fill
 
-    borders = _parse_borders(_first_child_by_name(p_pr, "pBdr"), BOX_EDGES)
+    borders = _parse_borders(_first_child_by_name(p_pr, "pBdr"), BOX_EDGES, lose)
     if borders is not None:
         out["borders"] = borders
 
@@ -436,7 +475,28 @@ def _parse_xml(xml: str | bytes) -> ET.Element | None:
     The DOCTYPE refusal is a security boundary, not tolerance: see the module
     docstring.
     """
-    return part_xml.parse(xml)
+    return part_xml.parse(xml, flat_text=True)
+
+
+class _MoveRanges:
+    """The move ranges open in one direction: range id -> move name, innermost last. Each
+    question costs the same however many are open."""
+
+    def __init__(self) -> None:
+        self._open: dict[str, list[str]] = {}
+        self._stack: list[tuple[str, list[str]]] = []
+
+    def start(self, range_id: str, name: str) -> None:
+        self._open[range_id] = held = [name]  # a reused id moves to the top
+        self._stack.append((range_id, held))
+
+    def end(self, range_id: str) -> None:
+        self._open.pop(range_id, None)
+
+    def innermost(self) -> str | None:
+        while self._stack and self._open.get(self._stack[-1][0]) is not self._stack[-1][1]:
+            self._stack.pop()  # ended since
+        return self._stack[-1][1][0] if self._stack else None
 
 
 class DocxReader:
@@ -461,8 +521,10 @@ class DocxReader:
         self._band_parts: dict[str, bytes] = {}
         # ...and each one's OWN relationships, which resolve its pictures and links.
         self._band_rels: dict[str, dict[str, dict[str, Any]]] = {}
-        # (part name, model key) -> the band it reads as, once.
+        # (part name, model key) -> the band it reads as, once; and each distinct band, so
+        # equal ones are one object and sections compare theirs by identity.
         self._band_cache: dict[tuple[str, str], dict[str, Any] | None] = {}
+        self._bands: dict[bytes, dict[str, Any]] = {}
         # True while a header or footer's blocks are read.
         self._in_band = False
         # Bytes of the pictures read from headers and footers so far.
@@ -493,9 +555,36 @@ class DocxReader:
         self._footnote_rels: dict[str, dict[str, Any]] = {}
         # A footnote's blocks once read, by id: a footnote referenced twice is read once.
         self._footnote_cache: dict[str, list[dict[str, Any]]] = {}
+        # ...and what its later references hold: one list, its tracked changes accepted.
+        self._footnote_again: dict[str, list[dict[str, Any]]] = {}
+        # A chart part's block content and a picture's data URL, by part, once each.
+        self._charts: dict[str, dict[str, Any] | None] = {}
+        # Bytes repeated so far, against `MAX_REPEATED`, and what each repeated thing weighs.
+        self._repeated = 0
+        self._weights: dict[tuple[str, str], int] = {}
+        # The part each header or footer key last showed.
+        self._bands_shown: dict[str, str] = {}
+        # The image bytes in each header or footer read, by part and key.
+        self._band_media: dict[tuple[str, str], int] = {}
+        # The footnote being read; whether that is for a text box in another footnote; and
+        # the ones such a box has already placed.
+        self._open_note: str | None = None
+        self._in_nested_note = False
+        self._nested_notes: set[str] = set()
+        self._pictures: dict[str, str] = {}
+        self._reset_notes()
         # True while a footnote's blocks are read: a reference inside one is ignored.
         self._in_footnote = False
         self._reset_shapes()
+
+    def _reset_notes(self) -> None:
+        # What the document holds that the model does not: places, kinds and counts, never
+        # text. And the first note of each kind at each place, for `_note_once()`.
+        self._notes: list[dict[str, Any]] = []
+        self._noted: dict[tuple[str, str], dict[str, Any]] = {}
+        # Values lost while a change's old formatting is read: the change's loss, not the
+        # document's. None anywhere else.
+        self._lost: int | None = None
 
     def _reset_shapes(self) -> None:
         # True while a text box's blocks are read.
@@ -516,20 +605,42 @@ class DocxReader:
         self._rev_departure: tuple[str, dict[str, Any]] | None = None
         self._run_format: dict[str, Any] | None = None
         # The move ranges open here, by direction: range id -> move name, innermost last.
-        self._open_moves: dict[str, dict[str, str]] = {"from": {}, "to": {}}
+        self._open_moves = {"from": _MoveRanges(), "to": _MoveRanges()}
         # Temporary revision ids, one per element: `revisions.from_read()` renumbers them.
         self._rev_seq = 0
         # Revision markup in the body and footnotes not kept as it was.
         self._rev_unkept = 0
+        # The temporary ids of revisions taken off a field with no text.
+        self._emptied: set[str] = set()
+        # In a read that accepts every change: a paragraph read so far carries its deleted
+        # mark, so the blocks must be accepted before they are the model.
+        self._mark_carried = False
 
     # ─── Public ──────────────────────────────────────────────────────────
 
     def read(self, data: bytes) -> dict[str, Any]:
-        """Parse DOCX bytes into the Doc model."""
+        """Parse DOCX bytes into the Doc model.
+
+        What sits in several places of the file is one object in the model: a header two
+        sections return to, a chart drawn twice, a footnote referred to twice. A caller that
+        changes one in place changes it everywhere.
+        """
         self._in_footnote = False
         self._footnote_cache = {}
+        self._footnote_again = {}
+        self._charts = {}
+        self._repeated = 0
+        self._weights = {}
+        self._bands_shown = {}
+        self._band_media = {}
+        self._open_note = None
+        self._in_nested_note = False
+        self._nested_notes = set()
+        self._pictures = {}
         self._in_band = False
         self._band_cache = {}
+        self._bands = {}
+        self._reset_notes()
         self._band_media_bytes = 0
         self._bookmarks_seen = set()
         self._bookmark_ids = set()
@@ -559,8 +670,8 @@ class DocxReader:
         self._section_plan = []
         self._section_cursor = 0
         self._section_targets = {}
-        self._notes = []
         page = self._page_of(sections[0], root)
+        dropped += _fit_columns(page)
         columns = (page or {}).get("columns")
         self._content_width = Schema.column_text_twips(columns, _content_width_of(sections[0]))
         self._section_columns = Schema.column_count(columns)
@@ -584,23 +695,22 @@ class DocxReader:
             doc["page"] = page
         doc.update(self._parse_doc_defaults())
 
-        # Never document text: locations and counts only, like the exchange report.
-        notes = list(self._notes)
         if dropped > 0:
-            notes.append({"where": "/page", "kind": "layout-not-preserved", "count": dropped})
+            self._note_once("/page", "layout-not-preserved", dropped)
         if self._preserve_tracked_changes and any(self._tracked.values()):
-            blocks = self._keep_revisions(blocks, root, notes)
-        elif self._tracked["deletions"] > 0:
+            blocks = self._keep_revisions(blocks, root)
+        elif self._mark_carried:
             # Accepting a deleted paragraph mark joins it to the next paragraph, as Word does.
             blocks = revisions.accepted_blocks(blocks)
         doc["blocks"] = blocks
         if self._comments is not None:
-            comments, dropped_comments = self._comments.finish()
+            doc["blocks"], comments, lost = self._comments.finish(blocks)
             if comments:
                 doc["comments"] = comments
-            notes.extend(dropped_comments)
-        if notes:
-            doc["unrepresented"] = notes
+            for note in lost:
+                self._report(note)
+        if self._notes:
+            doc["unrepresented"] = self._notes
         # Counts only, and only when there are any: a document with no revisions reads
         # exactly as it did before the signal existed.
         if any(self._tracked.values()):
@@ -616,9 +726,13 @@ class DocxReader:
         the first section only: the page colour is the document's."""
         if sect_pr is None:
             return None
-        page = _parse_page(sect_pr) or {}
+
+        def lose() -> None:
+            self._note_once("/page", "layout-not-preserved")
+
+        page = _parse_page(sect_pr, lose) or {}
         page.update(self._parse_bands(sect_pr))
-        page.update(_parse_page_decoration(sect_pr, document))
+        page.update(_parse_page_decoration(sect_pr, document, lose))
         columns, _ = _parse_columns(sect_pr)
         if columns is not None:
             page["columns"] = columns
@@ -634,10 +748,12 @@ class DocxReader:
         """
         current = first
         for sect_pr in sections[1:]:
-            mark = len(self._notes)
+            # Its own reports, placed when the section's break is (`_end_section()`).
+            outer = self._notes, self._noted
+            self._notes, self._noted = [], {}
             following = self._page_of(sect_pr) or {}
-            notes = self._notes[mark:]
-            del self._notes[mark:]
+            notes = self._notes
+            self._notes, self._noted = outer
             known_paper = _paper_known(sect_pr)
             change = _page_change(current, following, known_paper)
             reshaped = "orientation" in change or "size" in change
@@ -645,20 +761,26 @@ class DocxReader:
             section_type = _w_attr(type_el, "val") if type_el is not None else None
 
             dropped = _parse_columns(sect_pr)[1]
-            if section_type == "continuous" and not reshaped:
+            together = section_type == "continuous" and not reshaped
+            if together:
                 # On the same page: the columns change, and nothing else can.
                 dropped += 1 if any(key != "columns" for key in change) else 0
-                change = {"start": "continuous", **({"columns": change["columns"]} if "columns" in change else {})}
-                current = {key: value for key, value in current.items() if key != "columns"}
+                kept = {key: value for key, value in current.items() if key != "columns"}
                 if "columns" in following:
-                    current["columns"] = following["columns"]
+                    kept["columns"] = following["columns"]
+                following = kept
             else:
                 dropped += 0 if section_type in (None, "nextPage", "continuous") else 1
                 if not known_paper:
                     following = {key: value for key, value in following.items() if key != "size"}
                     if "size" in current:
                         following["size"] = current["size"]
-                current = following
+            # The page the model has can be narrower than the section's own.
+            dropped += _fit_columns(following)
+            change = _page_change(current, following, known_paper)
+            if together:
+                change = {"start": "continuous", **({"columns": change["columns"]} if "columns" in change else {})}
+            current = following
             dropped += 1 if _restarts(sect_pr, True) else 0
             dropped += 0 if known_paper else 1
             self._section_plan.append(
@@ -680,18 +802,32 @@ class DocxReader:
         self._content_width = plan["width"]
         self._section_columns = plan["columns"]
         at = f"/blocks/{len(blocks)}"
-        self._notes.extend({**note, "where": at + note["where"]} for note in plan["notes"])
+        for note in plan["notes"]:
+            self._report({**note, "where": at + note["where"]})
         if plan["dropped"] > 0:
-            self._notes.append({"where": at, "kind": "layout-not-preserved", "count": plan["dropped"]})
+            self._report({"where": at, "kind": "layout-not-preserved", "count": plan["dropped"]})
         blocks.append({"type": "pageBreak", "page": plan["break"]})
 
-    def _note_once(self, where: str, kind: str) -> None:
-        """One more of `kind` at `where`: one entry a pair, counted. Never document text."""
-        for note in self._notes:
-            if note["where"] == where and note["kind"] == kind:
-                note["count"] += 1
-                return
-        self._notes.append({"where": where, "kind": kind, "count": 1})
+    def _note_once(self, where: str, kind: str, count: int = 1) -> None:
+        """More of `kind` at `where`: one entry a pair, counted. Never document text."""
+        note = self._noted.get((where, kind))
+        if note is not None:
+            note["count"] += count
+        else:
+            self._report({"where": where, "kind": kind, "count": count})
+
+    def _report(self, note: dict[str, Any]) -> None:
+        """A note of its own, whatever else was noted at its place."""
+        self._notes.append(note)
+        self._noted.setdefault((note["where"], note["kind"]), note)
+
+    def _lose(self) -> None:
+        """A formatting value the model does not take (an unknown border style, a size of 0):
+        left out, and counted."""
+        if self._lost is not None:
+            self._lost += 1
+        else:
+            self._note_once(self._shape_where, "format-approximated")
 
     def _parse_bands(self, sect_pr: ET.Element) -> dict[str, dict[str, Any]]:
         """The section's headers and footers, by model key, in `Schema.PAGE_BANDS` order.
@@ -728,7 +864,7 @@ class DocxReader:
                     continue
                 variant = self._band_part_once(target, key) if target is not None else None
                 if variant is None and band is not None:
-                    variant = {"blocks": []}
+                    variant = self._one_band({"blocks": []})
                 if variant is not None:
                     found[key] = variant
         return {key: found[key] for key in Schema.PAGE_BANDS if key in found}
@@ -749,10 +885,42 @@ class DocxReader:
 
     def _band_part_once(self, name: str, key: str) -> dict[str, Any] | None:
         """`_parse_band_part()`, once per part and key: sections share parts, and a part
-        they share is reported once."""
+        they share is reported once. A change back to a part already shown repeats it: past
+        `MAX_REPEATED` the page keeps the band it has (a first page, which inherits none, has
+        none), and that is reported. PHP `bandPartOnce()`."""
+        inherits = key not in ("firstHeader", "firstFooter")
+        shown = self._bands_shown.get(key) if inherits else None
         if (name, key) not in self._band_cache:
-            self._band_cache[(name, key)] = self._parse_band_part(name, key)
-        return copy.deepcopy(self._band_cache[(name, key)])
+            before = self._band_media_bytes
+            band = self._parse_band_part(name, key)
+            self._band_cache[(name, key)] = None if band is None else self._one_band(band)
+            self._band_media[(name, key)] = self._band_media_bytes - before
+        elif (
+            self._band_cache[(name, key)] is not None
+            and shown != name
+            and not self._band_repeats(name, key)
+        ):
+            self._note_once(f"/page/{key}", "layout-not-preserved")
+            return self._band_cache[(shown, key)] if shown is not None else None
+        self._bands_shown[key] = name
+        return self._band_cache[(name, key)]
+
+    def _band_repeats(self, name: str, key: str) -> bool:
+        """Whether a header or footer already read may be shown once more: within
+        `MAX_REPEATED`, and within the limit on the bytes of header and footer images, which
+        counts every place that shows one."""
+        media = self._band_media[(name, key)]
+        if media > 0 and self._band_media_bytes + media > template_section.MEDIA_TOTAL_LIMIT:
+            return False
+        if not self._repeats(("band", name), lambda: len(self._band_parts[name])):
+            return False
+        self._band_media_bytes += media
+        return True
+
+    def _one_band(self, band: dict[str, Any]) -> dict[str, Any]:
+        """The one object that stands for this band and every band equal to it."""
+        digest = hashlib.sha256(json.dumps(band, sort_keys=True).encode()).digest()
+        return self._bands.setdefault(digest, band)
 
     def _parse_band_part(self, name: str, key: str) -> dict[str, Any] | None:
         """One header or footer part as a band, or None. What one line can hold -- a
@@ -774,9 +942,9 @@ class DocxReader:
         if p is None:
             return None
 
-        segments = [""]
+        pieces: list[list[str]] = [[]]
         first_run: ET.Element | None = None
-        field: str | bool | None = None  # inside a complex field: its instruction so far
+        field: list[str] | bool | None = None  # inside a complex field: its instruction so far
         # An explicit stack, as the module's other deep walks: nesting is
         # attacker-supplied. Children are pushed reversed to keep document order.
         stack: list[ET.Element] = list(p)[::-1]
@@ -786,7 +954,7 @@ class DocxReader:
             if name == "fldSimple":
                 token = _field_token(_w_attr(child, "instr") or "")
                 if token != "":
-                    segments[-1] += token
+                    pieces[-1].append(token)
                 else:
                     # Not a token: its cached result is the text (PHP 0.16.0).
                     stack.extend(list(child)[::-1])
@@ -797,21 +965,21 @@ class DocxReader:
             elif name == "fldChar":
                 kind_ = _w_attr(child, "fldCharType")
                 if kind_ == "begin":
-                    field = ""
-                elif kind_ == "separate" and isinstance(field, str):
-                    token = _field_token(field)
-                    segments[-1] += token
+                    field = []
+                elif kind_ == "separate" and isinstance(field, list):
+                    token = _field_token("".join(field))
+                    pieces[-1].append(token)
                     # A token's cached result ("1", the author) is skipped; any
                     # other field's is its text, as in PHP's blocks band.
                     field = False if token != "" else None
                 elif kind_ == "end":
                     field = None
-            elif name == "instrText" and isinstance(field, str):
-                field += _text_content(child)
+            elif name == "instrText" and isinstance(field, list):
+                field.append(_text_content(child))
             elif field is None and name == "t":
-                segments[-1] += _text_content(child)
+                pieces[-1].append(_text_content(child))
             elif field is None and name == "tab":
-                segments.append("")
+                pieces.append([])
             elif name in ("hyperlink", "smartTag"):
                 stack.extend(list(child)[::-1])
             elif name == "AlternateContent":
@@ -825,6 +993,7 @@ class DocxReader:
                 if branch is not None:
                     stack.extend(list(branch)[::-1])
 
+        segments = ["".join(piece) for piece in pieces]
         if len(segments) == 1:
             jc = _w_attr(_first_child_by_name(_first_child_by_name(p, "pPr"), "jc"), "val") or ""
             slot = "center" if jc == "center" else "right" if jc in ("right", "end") else "left"
@@ -839,8 +1008,8 @@ class DocxReader:
             return None
 
         r_pr = _first_child_by_name(first_run, "rPr") if first_run is not None else None
-        sz = _w_attr(_first_child_by_name(r_pr, "sz"), "val")
-        if is_numeric(sz) and php_int(sz) != 18:
+        sz = finite_number(_w_attr(_first_child_by_name(r_pr, "sz"), "val"))
+        if sz is not None and php_int(sz) != 18 and php_int(sz) > 0:
             band["size"] = php_int(sz) / 2
         color = (_w_attr(_first_child_by_name(r_pr, "color"), "val") or "").upper()
         if _HEX6_BARE_RE.match(color) and color != "6B7280":
@@ -869,7 +1038,7 @@ class DocxReader:
         """Record what a header or footer held that the model could not."""
         for kind, count in (("image", images), ("nested-block", blocks), ("chart", charts)):
             if count > 0:
-                self._notes.append({"where": f"/page/{key}", "kind": kind, "count": count})
+                self._report({"where": f"/page/{key}", "kind": kind, "count": count})
 
     def _band_field(self, node: ET.Element, state: dict[str, Any]) -> str:
         """One piece of a complex field in a header or footer's blocks: a field that is a
@@ -877,14 +1046,14 @@ class DocxReader:
         result as text. `state["field"]` is None outside one, its instruction so far, or
         False while a result is skipped. PHP `bandField()`."""
         if _local(node.tag) == "instrText":
-            if isinstance(state["field"], str):
-                state["field"] += _text_content(node)
+            if isinstance(state["field"], list):
+                state["field"].append(_text_content(node))
             return ""
         kind = _w_attr(node, "fldCharType")
         if kind == "begin":
-            state["field"] = ""
-        elif kind == "separate" and isinstance(state["field"], str):
-            token = _field_token(state["field"])
+            state["field"] = []
+        elif kind == "separate" and isinstance(state["field"], list):
+            token = _field_token("".join(state["field"]))
             state["field"] = False if token != "" else None
             return token
         elif kind == "end":
@@ -909,9 +1078,9 @@ class DocxReader:
         if isinstance(ascii_font, str) and ascii_font not in ("", "Calibri"):
             out["defaultFont"] = ascii_font
         sz = _first_child_by_name(r_pr, "sz")
-        val = _w_attr(sz, "val") if sz is not None else None
-        if is_numeric(val) and php_int(val) != 22:
-            out["defaultSize"] = _points_from(php_float(val), 2)
+        val = finite_number(_w_attr(sz, "val")) if sz is not None else None
+        if val is not None and php_int(val) != 22 and _points_from(val, 2) > 0:
+            out["defaultSize"] = _points_from(val, 2)
         return out
 
     # ─── Archive ─────────────────────────────────────────────────────────
@@ -1017,30 +1186,91 @@ class DocxReader:
         Its blocks are read by the body's own block reader against the
         footnotes part's relationships. None -- nothing in the model -- for a
         reference in a header, a footer or another footnote (Word allows none), for an
-        id with no footnote, and for a footnote with no content.
+        id with no footnote, and for a footnote with no content. The first reference has the
+        footnote as it is in the file, every later one the same accepted blocks.
         """
         if self._in_band or self._in_footnote or footnote_id not in self._footnote_nodes:
             return None
         if footnote_id not in self._footnote_cache:
-            rels, self._rels = self._rels, self._footnote_rels
-            # A footnote is its own story: the revision its mark sits in, and the body's
-            # open move ranges, are not its own.
-            saved = (self._rev_arrival, self._rev_departure, self._run_format, self._open_moves)
-            self._rev_arrival = self._rev_departure = self._run_format = None
-            self._open_moves = {"from": {}, "to": {}}
-            self._in_footnote = True
+            blocks = self._footnote_cache[footnote_id] = self._read_footnote(footnote_id)
+        else:
+            if footnote_id not in self._footnote_again:
+                once = self._footnote_cache[footnote_id]
+                self._footnote_again[footnote_id] = revisions.accepted_blocks(once)
+                if self._preserve_tracked_changes:
+                    self._rev_unkept += len(revisions.ids(once))  # the later marks hold it accepted
+            blocks = self._footnote_again[footnote_id]
+            if blocks and not self._repeats(("footnote", footnote_id), lambda: _weight(self._footnote_nodes[footnote_id])):
+                self._note_once(self._shape_where, "structure-not-recovered")
+                return None
+        return None if blocks == [] else {"text": "", "footnote": {"blocks": blocks}}
+
+    def _repeats(self, what: tuple[str, str], weight: Callable[[], int]) -> bool:
+        """Whether this may be shown once more: it is counted when it may. `weight` is its
+        length as XML, asked once. PHP `repeats()`."""
+        if what not in self._weights:
+            self._weights[what] = weight()
+        if self._repeated + self._weights[what] > MAX_REPEATED:
+            return False
+        self._repeated += self._weights[what]
+        return True
+
+    def _footnote_from_box(self, footnote_id: str) -> list[dict[str, Any]]:
+        """The blocks of a footnote a text box refers to: they go after the box, which cannot
+        hold the footnote. A box inside a footnote places another footnote's text once in the
+        document, and nothing that one refers to in turn, so notes that refer to each other
+        neither loop nor multiply. PHP `footnoteFromBox()`."""
+        if not self._in_footnote:
+            self._in_text_box = False
             try:
-                self._footnote_cache[footnote_id] = self._parse_block_container(
-                    self._footnote_nodes[footnote_id]
-                )
+                note = self._footnote_run(footnote_id)
             finally:
-                self._rels = rels
-                self._in_footnote = False
-                self._rev_arrival, self._rev_departure, self._run_format, self._open_moves = saved
-        blocks = self._footnote_cache[footnote_id]
-        # A copy each time: a footnote referenced twice must not hand the
-        # caller one list object in two places.
-        return None if blocks == [] else {"text": "", "footnote": {"blocks": copy.deepcopy(blocks)}}
+                self._in_text_box = True
+            return note["footnote"]["blocks"] if note is not None else []
+        if (
+            self._in_nested_note
+            or footnote_id == self._open_note
+            or footnote_id not in self._footnote_nodes
+            or footnote_id in self._nested_notes
+        ):
+            return []
+        self._nested_notes.add(footnote_id)
+        self._in_nested_note = True
+        try:
+            return self._read_footnote(footnote_id)
+        finally:
+            self._in_nested_note = False
+
+    def _read_footnote(self, footnote_id: str) -> list[dict[str, Any]]:
+        """A footnote's blocks: a story of its own. The revision its mark sits in, the body's
+        open move ranges and the text box around the mark are not its own."""
+        story = ("_rels", "_rev_arrival", "_rev_departure", "_run_format", "_open_moves", "_in_footnote", "_in_text_box", "_box_spill", "_open_note")
+        saved = [(name, getattr(self, name)) for name in story]
+        self._rels = self._footnote_rels
+        self._rev_arrival = self._rev_departure = self._run_format = None
+        self._open_moves = {"from": _MoveRanges(), "to": _MoveRanges()}
+        self._in_footnote, self._in_text_box, self._box_spill, self._open_note = True, False, [], footnote_id
+        try:
+            return self._without_refused_in_footnote(self._parse_block_container(self._footnote_nodes[footnote_id]))
+        finally:
+            for name, value in saved:
+                setattr(self, name, value)
+
+    def _without_refused_in_footnote(self, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """A footnote's blocks without what a footnote cannot hold, at any depth (a page
+        break, a chart): each counted."""
+        out: list[dict[str, Any]] = []
+        for block in blocks:
+            if block["type"] in Schema.FOOTNOTE_REFUSED_TYPES:
+                self._note_once(self._shape_where, "chart" if block["type"] == "chart" else "layout-not-preserved")
+                continue
+            if block["type"] == "quote":
+                block["blocks"] = self._without_refused_in_footnote(block["blocks"])
+            for row in block["rows"] if block["type"] == "table" else ():
+                for cell in row["cells"]:
+                    cell["blocks"] = self._without_refused_in_footnote(cell["blocks"])
+            out.append(block)
+        return out
 
     # ─── Tracked changes ─────────────────────────────────────────────────
 
@@ -1061,7 +1291,7 @@ class DocxReader:
                 moved[local] += 1
         self._tracked["moves"] += len(names) if names else max(moved.values())
 
-    def _keep_revisions(self, blocks: list[Any], root: ET.Element, notes: list[dict[str, Any]]) -> list[Any]:
+    def _keep_revisions(self, blocks: list[Any], root: ET.Element) -> list[Any]:
         """What was read with its revisions, brought inside the model's rules, and a note of
         what could not be kept."""
         for part in (root, self._footnotes_root):
@@ -1073,10 +1303,13 @@ class DocxReader:
                     or (local == "rPrChange" and parent == "rPr" and grand == "pPr")
                 ):
                     self._rev_unkept += 1
-        doc, changed = revisions.from_read({"blocks": blocks})
+        if self._emptied:
+            carried = revisions.ids(blocks)
+            self._rev_unkept += sum(1 for name in self._emptied if name not in carried)
+        blocks, changed = revisions.from_read(blocks, {id(again) for again in self._footnote_again.values()})
         self._rev_unkept += changed
         if self._rev_unkept > 0:
-            notes.append({"where": "/blocks", "kind": "tracked-change", "count": self._rev_unkept})
+            self._report({"where": "/blocks", "kind": "tracked-change", "count": self._rev_unkept})
         in_bands = sum(
             1
             for xml in self._band_parts.values()
@@ -1085,8 +1318,8 @@ class DocxReader:
         )
         if in_bands > 0:
             # A header or footer is read as the default read reads it: accepted.
-            notes.append({"where": "/page", "kind": "tracked-change", "count": in_bands})
-        return doc["blocks"]
+            self._report({"where": "/page", "kind": "tracked-change", "count": in_bands})
+        return blocks
 
     def _preserving(self) -> bool:
         """Whether revisions are read into the model here: asked for, and not in a header,
@@ -1121,9 +1354,9 @@ class DocxReader:
             return None
         entry = self._revision_entry(node)
         if kind in ("moveFrom", "moveTo"):
-            open_ranges = self._open_moves["from" if kind == "moveFrom" else "to"]
-            if open_ranges:
-                entry["name"] = next(reversed(open_ranges.values()))  # the innermost range
+            name = self._open_moves["from" if kind == "moveFrom" else "to"].innermost()
+            if name is not None:
+                entry["name"] = name
         if arrival:
             self._rev_arrival = (kind, entry)
         else:
@@ -1142,16 +1375,17 @@ class DocxReader:
         name = _local(node.tag)
         open_ranges = self._open_moves["from" if name.startswith("moveFrom") else "to"]
         range_id = _w_attr(node, "id") or ""
-        open_ranges.pop(range_id, None)  # a reused id moves to the top
         if name.endswith("Start"):
-            open_ranges[range_id] = _w_attr(node, "name") or ""
+            open_ranges.start(range_id, _w_attr(node, "name") or "")
+        else:
+            open_ranges.end(range_id)
 
     def _with_revision(self, run: dict[str, Any], with_format: bool = True) -> dict[str, Any]:
         """A run with the revision it is read inside and, unless it is a footnote mark, its
         w:r's formatting change."""
         if not self._preserving():
             return run
-        rev = dict(slot for slot in (self._rev_arrival, self._rev_departure) if slot is not None)
+        rev: dict[str, Any] = dict(slot for slot in (self._rev_arrival, self._rev_departure) if slot is not None)
         if with_format and self._run_format is not None:
             rev["format"] = self._run_format
         return {**run, "revision": rev} if rev else run
@@ -1163,10 +1397,21 @@ class DocxReader:
         if change is None:
             return None
         old = _first_child_by_name(change, "rPr")
+        outer, self._lost = self._lost, 0
         props = self._parse_run_properties(old) if old is not None else {}
+        lost, self._lost = self._lost, outer
         flags = {key: True for key in revisions.FLAGS if props.get(key)}
         rest = {key: props[key] for key in revisions.RUN_FORMAT_KEYS if key not in revisions.FLAGS and key in props}
-        return {**self._revision_entry(change), "from": {**flags, **rest}}
+        return {**self._revision_entry(change), "from": self._sound_from({**flags, **rest}, lost)}
+
+    def _sound_from(self, old: dict[str, Any], lost: int) -> dict[str, Any]:
+        """Old formatting without what a change's `from` does not take (a negative indent, a
+        font name with control characters). One change is counted when any went, here or as it
+        was read (`lost`)."""
+        sound = {key: value for key, value in old.items() if revisions.from_value_ok(key, value)}
+        if len(sound) < len(old) or lost > 0:
+            self._rev_unkept += 1
+        return sound
 
     def _paragraph_revision(self, p_pr: ET.Element | None, style: str | None) -> dict[str, Any] | None:
         """A paragraph's own revision: its mark's insertion or deletion and its w:pPrChange.
@@ -1192,7 +1437,10 @@ class DocxReader:
                 self._rev_unkept += 1  # a style or list change: the model keeps the paragraph as it is now
             entry = self._revision_entry(change)
             align = _ALIGNMENTS.get(_w_attr(_first_child_by_name(old, "jc"), "val") or "")
-            entry["from"] = {**({"align": align} if align is not None else {}), **_parse_paragraph_properties(old)}
+            outer, self._lost = self._lost, 0
+            props = _parse_paragraph_properties(old, self._lose)
+            lost, self._lost = self._lost, outer
+            entry["from"] = self._sound_from({**({"align": align} if align is not None else {}), **props}, lost)
             rev["format"] = entry
         return rev or None
 
@@ -1273,11 +1521,7 @@ class DocxReader:
             ref = _first_child_by_name(node, "abstractNumId")
             abstract_id = _w_attr(ref, "val") if ref is not None else None
             if num_id is not None:
-                try:
-                    key = int(_leading_int(num_id))
-                except ValueError:
-                    continue
-                mapping[key] = abstract_ordered.get(abstract_id or "", False)
+                mapping[_int_of(num_id)] = abstract_ordered.get(abstract_id or "", False)
         return mapping
 
     # ─── Block-level parsing ─────────────────────────────────────────────
@@ -1287,18 +1531,14 @@ class DocxReader:
         container: ET.Element,
         top_level: bool = False,
         inside_quote: bool = False,
-        depth: int = 0,
     ) -> list[dict[str, Any]]:
         """Walk a block container (w:body, w:tc, w:sdtContent, …) into model
         blocks, grouping consecutive list / code / quote paragraphs.
 
         `inside_quote` marks content already wrapped by a `lastword:quote` sdt,
         so its Quote-styled paragraphs read as plain paragraphs instead of
-        nesting another quote.
+        nesting another quote. Recursion is bounded by the part's own nesting limit.
         """
-        if depth > MAX_CONTAINER_DEPTH:
-            return []
-
         blocks: list[dict[str, Any]] = []
         pending_list: list[dict[str, Any]] = []
         pending_code: list[str] = []
@@ -1307,6 +1547,8 @@ class DocxReader:
 
         def flush_list() -> None:
             nonlocal pending_list
+            if self._preserve_tracked_changes:
+                pending_list = _without_emptied_items(pending_list)
             if pending_list:
                 blocks.append(_assemble_list(pending_list))
                 pending_list = []
@@ -1383,15 +1625,19 @@ class DocxReader:
                         else:
                             toc_until = close
                         continue
+            if name in _MOVE_RANGES:
+                if self._preserving():
+                    self._move_range(node)  # a range marker between paragraphs
+                continue
             if name == "tbl":
                 flush_all()
-                blocks.append(self._parse_table(node, inside_quote, depth))
+                blocks.append(self._parse_table(node, inside_quote))
                 continue
             if name == "sdt":
                 # Only lastword-tagged sdts surface here (_block_children
                 # flattens the rest) -- the canonical code / quote carriers.
                 flush_all()
-                blocks.extend(self._parse_tagged_sdt(node, depth))
+                blocks.extend(self._parse_tagged_sdt(node))
                 continue
             if name == "AlternateContent":
                 # A choice the reader does not understand, with no fallback: its text.
@@ -1436,7 +1682,11 @@ class DocxReader:
                     flush_list()
                 item = {"ilvl": ilvl, "ordered": ordered, "runs": p["runs"]}
                 mark = {k: v for k, v in (p["revision"] or {}).items() if k in revisions.ITEM_KINDS}
-                if mark:
+                if mark and self._preserving() and not revisions.has_text(p):
+                    self._rev_unkept += len(mark)  # an empty item's mark is accepted
+                    if "delete" in mark and not p["runs"]:
+                        item["gone"] = True
+                elif mark:
                     item["revision"] = mark
                 pending_list.append(item)
                 if p["revision"] is not None and "format" in p["revision"]:
@@ -1459,8 +1709,12 @@ class DocxReader:
                 para: dict[str, Any] = {"type": "paragraph", "runs": p["runs"]}
                 if p["align"] is not None:
                     para["align"] = p["align"]
-                if p["revision"] is not None:
+                if p["revision"] is not None and (not self._preserving() or revisions.has_text(p)):
                     para["revision"] = p["revision"]
+                elif p["revision"] is not None:
+                    self._rev_unkept += len(p["revision"])
+                    if "delete" in p["revision"] and not p["runs"]:
+                        continue  # an empty paragraph accepted away
                 pending_quote.append(para)
                 continue
 
@@ -1473,10 +1727,14 @@ class DocxReader:
             # Images render as their own blocks; text in the same paragraph
             # (unusual, but legal) still becomes a paragraph first.
             has_text = _plain_text(p["runs"]) != ""
+            # A paragraph with a picture is the picture, unless something in it shows.
+            has_runs = has_text or _has_note(p["runs"]) or bool(p["runs"]) and not p["images"]
 
             revision: dict[str, Any] = {}
             if p["revision"] is not None:
-                if has_text or (p["runs"] and not p["images"]):
+                # A read that accepts every change joins the paragraph by its mark, whatever its runs are.
+                shows = revisions.has_text(p) if self._preserving() else bool(p["runs"])
+                if has_runs and shows:
                     revision = {"revision": p["revision"]}
                 else:
                     self._rev_unkept += len(p["revision"])  # a paragraph the model does not keep: no text
@@ -1487,13 +1745,15 @@ class DocxReader:
                 if match is not None:
                     level = min(int(match.group(1)), 6)
             if level is None and p["outlineLvl"] is not None:
-                level = min(p["outlineLvl"] + 1, 6)
+                level = max(1, min(p["outlineLvl"] + 1, 6))
 
             if split:
                 # The paragraph between breaks, each break a block. The paragraph mark ends
                 # the last piece, so its revision goes there; its pictures and any page
                 # break follow, as for a paragraph that does not split.
-                if p["revision"] is not None and not p["segments"][-1]:
+                last = {"runs": p["segments"][-1]}
+                marked = p["revision"] is not None and (revisions.has_text(last) if self._preserving() else bool(last["runs"]))
+                if p["revision"] is not None and not marked:
                     self._rev_unkept += len(p["revision"])
                 for k, segment in enumerate(p["segments"]):
                     if k > 0:
@@ -1507,8 +1767,8 @@ class DocxReader:
                     )
                     if p["align"] is not None:
                         piece["align"] = p["align"]
-                    piece.update(copy.deepcopy(p["props"]))
-                    if k == len(p["segments"]) - 1 and p["revision"] is not None:
+                    piece.update(copy.deepcopy(p["props"]) if k > 0 else p["props"])
+                    if k == len(p["segments"]) - 1 and marked:
                         piece["revision"] = p["revision"]
                     blocks.append(piece)
                 blocks.extend(p["images"])
@@ -1516,7 +1776,7 @@ class DocxReader:
                     blocks.append({"type": "pageBreak"})
                 continue
 
-            if p["pageBreak"] and not has_text and not p["images"]:
+            if p["pageBreak"] and not has_text and not p["images"] and not _has_note(p["runs"]):
                 blocks.append({"type": "pageBreak"})
                 continue
 
@@ -1531,7 +1791,7 @@ class DocxReader:
                 heading.update(p["props"])
                 heading.update(revision)
                 blocks.append(heading)
-            elif has_text or (p["runs"] and not p["images"]):
+            elif has_runs:
                 para = {"type": "paragraph", "runs": p["runs"]}
                 if p["align"] is not None:
                     para["align"] = p["align"]
@@ -1540,10 +1800,21 @@ class DocxReader:
                 blocks.append(para)
             elif not has_text and not p["images"] and p["bottomBorder"]:
                 blocks.append({"type": "hr"})
+            elif not p["images"] and "delete" not in (p["revision"] or {}) and _mark_deleted_before(blocks):
+                # An empty paragraph is read as nothing, except where the one before it has a
+                # deleted mark: accepting that joins it to THIS paragraph, which is where the
+                # joined text ends. Dropped, the join would run on into the next one.
+                para = {"type": "paragraph", "runs": []} if level is None else {"type": "heading", "level": level, "runs": []}
+                if p["align"] is not None:
+                    para["align"] = p["align"]
+                para.update(p["props"])
+                if not self._preserve_tracked_changes:
+                    para[revisions.JOIN_TARGET] = True
+                blocks.append(para)
 
             blocks.extend(p["images"])
 
-            if p["pageBreak"] and (has_text or p["images"]):
+            if p["pageBreak"]:
                 blocks.append({"type": "pageBreak"})
 
         flush_all()
@@ -1553,25 +1824,43 @@ class DocxReader:
         return blocks
 
     def _paragraph_part(self, p: ET.Element, at: ET.Element, before: bool) -> list[dict[str, Any]]:
-        """What a paragraph holds before (or after) the element `at` -- the text around a
-        TOC -- as the blocks it reads as: a paragraph when there is text, nothing
-        otherwise. Read from a copy of the paragraph cut at the child that holds `at`; a
-        copy, as in PHP, so a comment anchored on that text is not found, and reported.
+        """What a paragraph holds before (or after) the element `at` -- what stands beside a
+        TOC -- as the blocks it reads as: a paragraph when there is text, then its pictures.
         PHP `paragraphPart()`."""
-        position = next((k for k, child in enumerate(p) if any(el is at for el in child.iter())), None)
-        if position is None:
+        cut = self._cut_at(p, at, before)
+        if cut is None:
             return []
-        cut = ET.Element(p.tag, dict(p.attrib))
-        for k, child in enumerate(p):
-            if k < position if before else k > position or _local(child.tag) == "pPr":
-                cut.append(copy.deepcopy(child))
         read = self._parse_paragraph_node(cut)
-        if _plain_text(read["runs"]) == "":
-            return []
+        if _plain_text(read["runs"]) == "" and not _has_note(read["runs"]):
+            return read["images"]
         para: dict[str, Any] = {"type": "paragraph", "runs": read["runs"]}
         if read["align"] is not None:
             para["align"] = read["align"]
-        return [{**para, **read["props"]}]
+        return [{**para, **read["props"]}, *read["images"]]
+
+    def _cut_at(self, p: ET.Element, at: ET.Element, before: bool) -> ET.Element | None:
+        """The part of a paragraph before (or after) `at`, whatever elements `at` is inside of:
+        each of those is cut too, and keeps its properties. The rest are the paragraph's own
+        elements, so what is known about them (a run's comments) still holds."""
+        path = _path_to(p, at)
+        if path is None:
+            return None
+        out: ET.Element | None = None
+        for k in range(len(path) - 2, -1, -1):
+            whole, through = path[k], path[k + 1]
+            part = ET.Element(whole.tag, dict(whole.attrib))
+            passed = False
+            for child in whole:
+                if child is through:
+                    passed = True
+                    if out is not None:
+                        part.append(out)
+                elif passed != before or _local(child.tag) in ("pPr", "rPr"):
+                    part.append(child)
+            if self._comments is not None:
+                self._comments.part_of(part, whole)
+            out = part
+        return out
 
     def _block_children(self, container: ET.Element) -> list[ET.Element]:
         """Children of a block container, descending into w:customXml and
@@ -1590,7 +1879,7 @@ class DocxReader:
                 stack.pop()
                 continue
             name = _local(node.tag)
-            if name in ("p", "tbl"):
+            if name in ("p", "tbl") or name in _MOVE_RANGES:
                 out.append(node)
             elif name == "sdt":
                 if self._lastword_sdt_tag(node) is not None:
@@ -1626,7 +1915,7 @@ class DocxReader:
             return tag
         return None
 
-    def _parse_tagged_sdt(self, sdt: ET.Element, depth: int) -> list[dict[str, Any]]:
+    def _parse_tagged_sdt(self, sdt: ET.Element) -> list[dict[str, Any]]:
         """A `lastword:`-tagged sdt -> the code or quote block it carries."""
         tag = self._lastword_sdt_tag(sdt)
         content = _first_child_by_name(sdt, "sdtContent")
@@ -1637,7 +1926,7 @@ class DocxReader:
             return [
                 {
                     "type": "quote",
-                    "blocks": self._parse_block_container(content, False, True, depth + 1),
+                    "blocks": self._parse_block_container(content, False, True),
                 }
             ]
 
@@ -1674,19 +1963,19 @@ class DocxReader:
             if outline is not None:
                 value = _w_attr(outline, "val")
                 if value is not None and is_numeric(value):
-                    outline_lvl = int(_leading_int(value))
+                    outline_lvl = _int_of(value)
             num_pr_node = _first_child_by_name(p_pr, "numPr")
             if num_pr_node is not None:
                 ilvl_node = _first_child_by_name(num_pr_node, "ilvl")
                 num_id_node = _first_child_by_name(num_pr_node, "numId")
                 num_id = (
-                    int(_leading_int(_w_attr(num_id_node, "val") or "0"))
+                    _int_of(_w_attr(num_id_node, "val") or "0")
                     if num_id_node is not None
                     else 0
                 )
                 if num_id > 0:
                     ilvl = (
-                        int(_leading_int(_w_attr(ilvl_node, "val") or "0"))
+                        _int_of(_w_attr(ilvl_node, "val") or "0")
                         if ilvl_node is not None
                         else 0
                     )
@@ -1726,11 +2015,12 @@ class DocxReader:
             # The default read accepts a deleted paragraph mark too: carried this far, then
             # joined to the next paragraph once the document is read.
             revision = {"delete": {"id": "accepted", "author": revisions.UNKNOWN_AUTHOR}}
+            self._mark_carried = True
         runs = self._parse_inline_container(p, None, state)
         # A field still capturing at the paragraph's end: its text, as text.
-        runs.extend({"text": f["text"]} for f in state["fields"] if f["token"] is not None and f["text"] != "")
+        runs.extend({"text": "".join(f["text"])} for f in state["fields"] if f["token"] is not None and f["text"])
         runs = _resolve_bookmarks(runs)
-        props = _parse_paragraph_properties(p_pr)
+        props = _parse_paragraph_properties(p_pr, self._lose)
 
         # The runs between column breaks, for a paragraph that splits there; and the runs
         # with each break a newline, for one that cannot.
@@ -1751,7 +2041,7 @@ class DocxReader:
             "bottomBorder": bottom_border,
             "pageBreak": state["pageBreak"],
             "codeLanguage": code_language,
-            "segments": [_merge_runs(copy.deepcopy(s)) for s in segments] if len(segments) > 1 else None,
+            "segments": [_merge_runs(s) for s in segments] if len(segments) > 1 else None,
             "runs": _merge_runs(runs),
             "images": state["images"],
             "leading": state["leading"],
@@ -1805,12 +2095,7 @@ class DocxReader:
                 ) -> None:
                     # In body text an allow-listed field is a field run, its cached result
                     # the text; any other keeps its text.
-                    texts = [run for run in inner if _BOOKMARK not in run]
-                    first = {"text": "", "field": token, **(texts[0] if texts else {})}
-                    first.pop(_COLUMN_MARK, None)
-                    first["text"] = "".join(run["text"] for run in texts)
-                    first["field"] = first.pop("field")  # last, as PHP adds it
-                    out.append(first)
+                    out.extend(self._simple_field(inner, token))
                     state["seenText"] = True
 
                 stack.append((iter(list(node)), current_link, [], field_run))
@@ -1857,6 +2142,62 @@ class DocxReader:
 
         return runs
 
+    def _simple_field(self, inner: list[dict[str, Any]], token: str) -> list[dict[str, Any]]:
+        """A body `w:fldSimple` as the field run its result is, with the first run's formatting
+        and every run's comments; then what a field cannot hold, as runs of their own (a
+        footnote mark). Text deleted from the result is dropped and counted, unless the whole
+        result is deleted: it must never read as live. PHP `simpleField()`."""
+        shown = [run for run in inner if _BOOKMARK not in run and "footnote" not in run]
+        after = [run for run in inner if "footnote" in run]
+        result: list[dict[str, Any]] = []
+        gone: dict[str, dict[str, Any]] = {}
+        arrivals: set[str] = set()
+        for run in shown:
+            rev = run.get("revision", {})
+            departure = rev.get("delete") or rev.get("moveFrom")
+            if departure is not None:
+                gone[departure["id"]] = run
+                continue
+            result.append(run)
+            arrivals.add((rev.get("insert") or rev.get("moveTo") or {}).get("id", ""))
+        if not result and gone:
+            return [*(run for run in shown if "revision" in run), *after]  # deleted runs, no longer a field
+        self._rev_unkept += len(gone)
+        run = dict(result[0]) if result else self._with_revision({"text": ""}, False)
+        run.pop(_COLUMN_MARK, None)
+        run["text"] = "".join(piece["text"] for piece in result)
+        comments = dict.fromkeys(name for piece in result for name in piece.get("comments", ()))
+        if len(arrivals) > 1:  # only part of the result was inserted
+            run["revision"] = {k: v for k, v in run.get("revision", {}).items() if k not in ("insert", "moveTo")}
+            self._rev_unkept += len(arrivals - {""})
+        return [self._field_of(run, comments, token), *after]
+
+    def _field_of(self, run: dict[str, Any], comments: dict[str, None], token: str) -> dict[str, Any]:
+        """A field's run. With no text there is nothing for a revision to be about: it is
+        accepted, and counted if nothing else carries it (`_keep_revisions()`)."""
+        rev = run.pop("revision", {})
+        if comments:
+            run["comments"] = list(comments)
+        run.setdefault("field", token)  # a field whose whole result is another is that one
+        if rev and run["text"] != "":
+            run["revision"] = rev
+        else:
+            self._emptied.update(entry["id"] for entry in rev.values())
+        return run
+
+    def _complex_field(self, done: dict[str, Any], props: dict[str, Any], link: str | None, r: ET.Element) -> dict[str, Any]:
+        """A complex field that has ended, as its run: its result, with the comments of every
+        piece of it. Text deleted from the result is dropped and counted, unless there is
+        nothing else: then the run is the deletion. PHP `fieldRun()`."""
+        text, deleted = "".join(done["text"]), "".join(done["deleted"])
+        gone = self._rev_departure is not None and text == ""
+        run = self._run_from(deleted if gone else text, props if done["props"] is None else done["props"], link, r)
+        if not gone and (deleted != "" or self._rev_departure is not None):
+            self._rev_unkept += 1
+            run["revision"] = {k: v for k, v in run.get("revision", {}).items() if k not in ("delete", "moveFrom")}
+        comments = {**dict.fromkeys(run.pop("comments", ())), **done["comments"]}
+        return self._field_of(run, comments, done["token"])
+
     def _leave_branch(self, _: Any) -> None:
         self._mc_depth -= 1
 
@@ -1882,7 +2223,7 @@ class DocxReader:
         one). Reported as a `shape` the model did not keep, unless it holds nothing at all."""
         if len(alternate) > 0:
             self._note_once(self._shape_where, "shape")
-        texts: dict[int, str] = {}
+        texts: dict[int, list[str]] = {}
         stack: list[tuple[ET.Element, int]] = [(alternate, 0)]
         while stack:
             node, paragraph = stack.pop()
@@ -1891,12 +2232,13 @@ class DocxReader:
                 stack.extend((child, paragraph) for child in fallbacks[-1:] or list(node)[:1])
                 continue
             if node.tag == _NS_W + "t":
-                texts[paragraph] = texts.get(paragraph, "") + _text_content(node)
+                texts.setdefault(paragraph, []).append(_text_content(node))
                 continue
             if node.tag == _NS_W + "p":
                 paragraph = id(node)
             stack.extend((child, paragraph) for child in reversed(node))
-        return [{"type": "paragraph", "runs": [{"text": text}]} for text in texts.values() if text != ""]
+        found = ["".join(pieces) for pieces in texts.values()]
+        return [{"type": "paragraph", "runs": [{"text": text}]} for text in found if text != ""]
 
     def _read_shape(self, shape: dict[str, Any], content: ET.Element | None, notes: list[str]) -> list[dict[str, Any]]:
         """A shape the reader met, as the blocks it becomes where it is: the shape (its text
@@ -1904,19 +2246,27 @@ class DocxReader:
         shape -- inside another text box, in a footnote, past the cap -- it is its text
         alone, and reported. PHP `readShape()`."""
         holds = not self._in_text_box and not self._in_footnote and self._shape_count < shapes.MAX_SHAPES
+        # What this box spills is its own, kept apart from what the box around it has.
+        outer, self._box_spill = self._box_spill, []
         blocks = self._read_text_box(content, shape) if content is not None else []
+        spill, self._box_spill = self._box_spill, outer
         if not holds:
             self._note_once(self._shape_where, "shape")
+            if not self._in_text_box:
+                return [*blocks, *spill]
+            outer.extend(spill)  # follows the outer box
             return blocks
         self._shape_count += 1
         for kind in dict.fromkeys(notes):
             self._note_once(self._shape_where, kind)
-        spill, self._box_spill = self._box_spill, []
         if content is not None:
             if shape.get("geometry") in shapes.LINES:
-                # A line holds no text: a box that does.
-                del shape["geometry"]
+                del shape["geometry"]  # a line holds no text: a box that does
                 self._note_once(self._shape_where, "format-approximated")
+            if shape["widthPx"] == 0 or shape["heightPx"] == 0:
+                # Only a line may be 0 across, and this is no longer one.
+                shape["widthPx"], shape["heightPx"] = shape["widthPx"] or 1, shape["heightPx"] or 1
+                self._note_once(self._shape_where, "layout-not-preserved")
             shape["blocks"], over = shapes.fit(blocks)
             if over:
                 self._note_once(self._shape_where, "layout-not-preserved")  # what the box could not hold follows it
@@ -1972,19 +2322,18 @@ class DocxReader:
         deleted = self._rev_departure is not None
 
         out: list[dict[str, Any]] = []
-        text = ""
+        text: list[str] = []
 
         def flush() -> None:
-            nonlocal text
-            if text != "":
+            if any(text):
                 state["seenText"] = True
-                out.append(self._run_from(text, props, link, r))
-                text = ""
+                out.append(self._run_from("".join(text), props, link, r))
+            text.clear()
 
         for node in self._run_children(r, state):
             name = _local(node.tag)
             if self._in_band and name in ("fldChar", "instrText"):
-                text += self._band_field(node, state)
+                text.append(self._band_field(node, state))
             elif name in ("fldChar", "instrText"):
                 if state["fieldsOff"]:
                     continue
@@ -1992,15 +2341,15 @@ class DocxReader:
                 if done is not None:
                     flush()
                     if done["token"] is not None:
-                        run_props = props if done["props"] is None else done["props"]
-                        out.append({**self._run_from(done["text"], run_props, link, r), "field": done["token"]})
+                        out.append(self._complex_field(done, props, link, r))
                         state["seenText"] = True
             elif name == "t" or name == "delText" and deleted:
                 capture = None if self._in_band else _body_field_capture(state)
                 if capture is False:
                     continue  # an instruction's own text, not the document's
                 if capture is not None:
-                    capture["text"] += _text_content(node)
+                    capture["deleted" if deleted else "text"].append(_text_content(node))
+                    capture["comments"].update(dict.fromkeys(self._comment_ids(r) or ()))
                     if capture["props"] is None:
                         capture["props"] = props
                     continue
@@ -2013,19 +2362,15 @@ class DocxReader:
                     if piece[0] == " ":
                         piece = piece[1:]
                     state["afterMark"] = False
-                text += piece
+                text.append(piece)
             elif name == "footnoteRef":
                 # A footnote's own number, inside footnotes.xml: Word draws it.
                 state["afterMark"] = True
             elif name == "footnoteReference" and self._in_text_box:
                 # A text box holds no footnote: its text goes after the box.
-                self._in_text_box = False
-                try:
-                    note = self._footnote_run(_w_attr(node, "id") or "")
-                finally:
-                    self._in_text_box = True
-                if note is not None:
-                    self._box_spill.extend(note["footnote"]["blocks"])
+                after = self._footnote_from_box(_w_attr(node, "id") or "")
+                if after:
+                    self._box_spill.extend(after)
                     self._note_once(self._shape_where, "nested-block")
             elif name == "footnoteReference":
                 note = self._footnote_run(_w_attr(node, "id") or "")
@@ -2051,12 +2396,12 @@ class DocxReader:
                     flush()
                     out.append({**self._run_from("\n", props, link, r), _COLUMN_MARK: True})
                 else:
-                    text += "\n"
+                    text.append("\n")
             elif name == "tab":
                 if state.get("afterMark", False):
                     state["afterMark"] = False  # a tab after the mark is the mark's too
                     continue
-                text += "\t"
+                text.append("\t")
             elif name == "drawing" and deleted:
                 self._rev_unkept += 1  # a deleted picture: not made live
             elif name == "pict":
@@ -2075,7 +2420,7 @@ class DocxReader:
                     continue
                 image = self._parse_drawing(node)
                 if image is not None:
-                    leads = self._in_band and not state["seenText"] and text == ""
+                    leads = self._in_band and not state["seenText"] and not any(text)
                     state["leading" if leads else "images"].append(image)
             # RULING PENDING: documents.md §1.2 rules for Node's `w:cr` -> "\n".
             # The shipped PHP engine does not handle it, so a Word file with a
@@ -2110,8 +2455,7 @@ class DocxReader:
             run["comments"] = ids
         return self._with_revision(run)
 
-    @staticmethod
-    def _parse_run_properties(r_pr: ET.Element) -> dict[str, Any]:
+    def _parse_run_properties(self, r_pr: ET.Element) -> dict[str, Any]:
         # RULING PENDING: documents.md §1.2 rules for Node's wider,
         # case-insensitive style matching (`SourceCode`, `IntenseQuote`,
         # `Heading1` case-insensitively). The shipped PHP engine matches
@@ -2129,19 +2473,16 @@ class DocxReader:
             elif name == "u":
                 props["underline"] = val != "none" and val != "0"
             elif name == "color":
-                if isinstance(val, str) and _HEX6_BARE.match(val) is not None:
-                    props["color"] = "#" + val.upper()
+                color = _hex(val, self._lose)
+                if color is not None:
+                    props["color"] = color
             elif name == "highlight":
                 if isinstance(val, str) and val in HIGHLIGHT_COLORS:
                     props["highlight"] = HIGHLIGHT_COLORS[val]
             elif name == "shd":
-                fill = _w_attr(node, "fill")
-                if (
-                    isinstance(fill, str)
-                    and _HEX6_BARE.match(fill) is not None
-                    and fill.lower() != "auto"
-                ):
-                    props["highlight"] = "#" + fill.upper()
+                fill = _hex(_w_attr(node, "fill"), self._lose)
+                if fill is not None:
+                    props["highlight"] = fill
             elif name == "rStyle":
                 if val == "InlineCode":
                     props["code"] = True
@@ -2149,13 +2490,18 @@ class DocxReader:
                 if _toggle_on(val):
                     props["smallCaps"] = True
             elif name == "sz":
-                if is_numeric(val):
-                    props["size"] = _points_from(php_float(val), 2)
+                number = finite_number(val)
+                size = 1 if number is None else _points_from(number, 2)
+                if size <= 0:
+                    self._lose()
+                elif number is not None:
+                    props["size"] = size
             elif name == "spacing":
                 # Tracking of zero is the writer's "absent", so a zero here
                 # would be a property nobody asked for.
-                if is_numeric(val) and php_float(val) != 0.0:
-                    props["letterSpacing"] = _points_from(php_float(val), 20)
+                number = finite_number(val)
+                if number:
+                    props["letterSpacing"] = _points_from(number, 20)
             elif name == "rFonts":
                 ascii_font = _w_attr(node, "ascii")
                 if isinstance(ascii_font, str) and ascii_font != "":
@@ -2177,7 +2523,7 @@ class DocxReader:
     # ─── Tables ──────────────────────────────────────────────────────────
 
     def _parse_table(
-        self, tbl: ET.Element, inside_quote: bool = False, depth: int = 0
+        self, tbl: ET.Element, inside_quote: bool = False
     ) -> dict[str, Any]:
         """A table back into the model.
 
@@ -2203,13 +2549,16 @@ class DocxReader:
         if tbl_pr is not None:
             tbl_w = _first_child_by_name(tbl_pr, "tblW")
             if tbl_w is not None and _w_attr(tbl_w, "type") == "pct":
-                w = _w_attr(tbl_w, "w")
-                if is_numeric(w):
-                    table["width"] = _points_from(php_float(w), 50, 2)
+                w = finite_number(_w_attr(tbl_w, "w"))
+                width = 100 if w is None else _points_from(w, 50, 2)
+                if not 0 < width <= 100:
+                    self._lose()  # wider than the text, or nothing
+                elif w is not None:
+                    table["width"] = width
             jc = _first_child_by_name(tbl_pr, "jc")
             if jc is not None and _w_attr(jc, "val") in ("center", "right"):
                 table["align"] = _w_attr(jc, "val")
-            borders = _parse_borders(_first_child_by_name(tbl_pr, "tblBorders"), TABLE_EDGES)
+            borders = _parse_borders(_first_child_by_name(tbl_pr, "tblBorders"), TABLE_EDGES, self._lose)
             if borders is not None and not _is_default_table_borders(borders):
                 table["borders"] = borders
             padding = _parse_sides(_first_child_by_name(tbl_pr, "tblCellMar"))
@@ -2221,7 +2570,9 @@ class DocxReader:
         # not tested for exact equality, so a three-column table whose width
         # does not divide by three is still recognised as equal.
         total = sum(grid)
-        if grid and total > 0 and grid != split_columns(total, len(grid)):
+        if any(w < 0 for w in grid):
+            self._lose()
+        elif grid and total > 0 and grid != split_columns(total, len(grid)):
             table["widths"] = [_points_from(w * 10000 / total, 100, 2) for w in grid]
 
         # Pass 1: read every emitted cell, keeping its grid column and merge
@@ -2254,22 +2605,18 @@ class DocxReader:
                 cell: dict[str, Any] | None = None
                 if v_merge != "continue":
                     cell = {
-                        "blocks": self._parse_block_container(tc, False, inside_quote, depth + 1)
+                        "blocks": self._parse_block_container(tc, False, inside_quote)
                     }
                     if tc_pr is not None:
                         shd = _first_child_by_name(tc_pr, "shd")
-                        fill = _w_attr(shd, "fill") if shd is not None else None
+                        fill = _hex(_w_attr(shd, "fill"), self._lose) if shd is not None else None
                         # A header row's grey came FROM `header`, so it is
                         # attributable and not surfaced. Any other fill is the
                         # author's.
-                        if (
-                            isinstance(fill, str)
-                            and _HEX6_BARE.match(fill) is not None
-                            and not (header and fill.upper() == HEADER_FILL)
-                        ):
-                            cell["shading"] = "#" + fill.upper()
+                        if fill is not None and not (header and fill == "#" + HEADER_FILL):
+                            cell["shading"] = fill
                         cell_borders = _parse_borders(
-                            _first_child_by_name(tc_pr, "tcBorders"), BOX_EDGES
+                            _first_child_by_name(tc_pr, "tcBorders"), BOX_EDGES, self._lose
                         )
                         if cell_borders is not None:
                             cell["borders"] = cell_borders
@@ -2291,16 +2638,15 @@ class DocxReader:
             laid.append(slots)
 
         # Pass 2: fold each run of continuations back into the cell that
-        # started it.
+        # started it. The next restart in a column ends the run, so this is linear.
+        carried_on = [{slot["col"] for slot in line if slot["vMerge"] == "continue"} for line in laid]
         for r, line in enumerate(laid):
             for slot in line:
                 if slot["vMerge"] != "restart" or slot["cell"] is None:
                     continue
                 covered = 1
                 for below in range(r + 1, len(laid)):
-                    if not any(
-                        s["col"] == slot["col"] and s["vMerge"] == "continue" for s in laid[below]
-                    ):
+                    if slot["col"] not in carried_on[below]:
                         break
                     covered += 1
                 if covered > 1:
@@ -2355,19 +2701,17 @@ class DocxReader:
                 return None
             self._band_media_bytes += len(raw)
 
-        image: dict[str, Any] = {
-            "type": "image",
-            "src": f"data:{mime};base64," + base64.b64encode(raw).decode("ascii"),
-        }
+        if target not in self._pictures:
+            self._pictures[target] = f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
+        image: dict[str, Any] = {"type": "image", "src": self._pictures[target]}
 
         extent = _first_descendant_by_name(drawing, "extent")
         if extent is not None:
-            cx = int(_leading_int(extent.get("cx", "0")))
-            cy = int(_leading_int(extent.get("cy", "0")))
+            cx, cy = _emu(extent.get("cx", "0")), _emu(extent.get("cy", "0"))
             if cx > 0:
-                image["widthPx"] = php_int_round(cx / 9525)
+                image["widthPx"] = max(1, php_int_round(cx / 9525))
             if cy > 0:
-                image["heightPx"] = php_int_round(cy / 9525)
+                image["heightPx"] = max(1, php_int_round(cy / 9525))
 
         doc_pr = _first_descendant_by_name(drawing, "docPr")
         descr = doc_pr.get("descr") if doc_pr is not None else None
@@ -2392,8 +2736,16 @@ class DocxReader:
             return None
         target = target.lstrip("/").removeprefix("word/")
         raw = self._chart_parts.get(target)
-        read = chart_reader.read(raw) if raw is not None else None
+        if raw is None:
+            return None
+        again = target in self._charts
+        if not again:
+            self._charts[target] = chart_reader.read(raw)
+        read = self._charts[target]
         if read is None:
+            return None
+        if again and not self._repeats(("chart", target), lambda: len(raw)):
+            self._note_once(self._shape_where, "chart")
             return None
 
         block: dict[str, Any] = {"type": "chart", "option": read["option"]}
@@ -2401,12 +2753,12 @@ class DocxReader:
         # The size, unless it is exactly what the writer gives a chart that
         # names none: the text column, DEFAULT_ASPECT as tall.
         extent = _first_descendant_by_name(drawing, "extent")
-        cx = int(_leading_int(extent.get("cx", "0"))) if extent is not None else 0
-        cy = int(_leading_int(extent.get("cy", "0"))) if extent is not None else 0
+        cx = _emu(extent.get("cx", "0")) if extent is not None else 0
+        cy = _emu(extent.get("cy", "0")) if extent is not None else 0
         column = self._content_width * 635
         if cx > 0 and cy > 0 and not (cx == column and cy == php_int_round(column * DEFAULT_ASPECT)):
-            block["widthPx"] = php_int_round(cx / 9525)
-            block["heightPx"] = php_int_round(cy / 9525)
+            block["widthPx"] = max(1, php_int_round(cx / 9525))
+            block["heightPx"] = max(1, php_int_round(cy / 9525))
         if read["numberFormat"] is not None:
             block["numberFormat"] = read["numberFormat"]
         doc_pr = _first_descendant_by_name(drawing, "docPr")
@@ -2415,6 +2767,40 @@ class DocxReader:
             block["alt"] = descr
 
         return block
+
+
+def _mark_deleted_before(blocks: list[dict[str, Any]]) -> bool:
+    """Whether the last block ends in a paragraph whose mark is deleted: it joins the
+    paragraph after it once the change is accepted. PHP `markDeletedBefore()`."""
+    last = blocks[-1] if blocks else {}
+    if last.get("type") == "list":
+        last = last["items"][-1]
+        if "children" in last:
+            return False  # keeps its place: `revisions.accept_blocks()`
+    return "delete" in last.get("revision", {})
+
+
+def _weight(root: ET.Element) -> int:
+    """The length of an element written as XML with a one-letter prefix."""
+    total = 0
+    for el in root.iter():
+        name = len(_local(el.tag)) + 2
+        total += 2 * name + 5 if len(el) or el.text else name + 3
+        total += sum((8 if key.startswith("{http://www.w3.org/XML/") else 6) + len(_local(key)) + len(value.encode("utf-8")) for key, value in el.items())
+        total += len((el.text or "").encode("utf-8"))
+        if el is not root:
+            total += len((el.tail or "").encode("utf-8"))
+    return total
+
+
+def _without_emptied_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A list's items without the empty ones whose mark was deleted, unless another item is
+    nested in one. PHP `withoutEmptyDeletedItems()`."""
+    kept: list[dict[str, Any]] = []
+    for item, after in zip(items, [*items[1:], None]):
+        if not item.pop("gone", False) or (after is not None and after["ilvl"] > item["ilvl"]):
+            kept.append(item)
+    return kept
 
 
 def _sections_of(reader: DocxReader, body: ET.Element) -> tuple[list[ET.Element | None], int]:
@@ -2458,7 +2844,8 @@ def _sections_in(root: ET.Element) -> int:
 def _page_change(before: dict[str, Any], after: dict[str, Any], known_paper: bool) -> dict[str, Any]:
     """What a section changes from the page before it. PHP `pageChange()`: a side is
     compared with defaults filled in; a band a section no longer shows is
-    `{"blocks": []}`; the first-page bands are never inherited, so never compared."""
+    `{"blocks": []}`; the first-page bands are never inherited, so never compared. Equal
+    bands are one object (`DocxReader._one_band()`), so asking which it is costs nothing."""
     out: dict[str, Any] = {}
     if before.get("orientation", "portrait") != after.get("orientation", "portrait"):
         out["orientation"] = after.get("orientation", "portrait")
@@ -2477,7 +2864,7 @@ def _page_change(before: dict[str, Any], after: dict[str, Any], known_paper: boo
     for key in Schema.PAGE_BANDS:
         previous = None if key in ("firstHeader", "firstFooter") else before.get(key)
         band = after.get(key)
-        if band is not None and band != previous:
+        if band is not None and band is not previous:
             out[key] = band
         elif band is None and previous is not None and previous.get("blocks") != []:
             out[key] = {"blocks": []}
@@ -2486,6 +2873,22 @@ def _page_change(before: dict[str, Any], after: dict[str, Any], known_paper: boo
     if after.get("columns", {"count": 1}) != before.get("columns", {"count": 1}):
         out["columns"] = after.get("columns", {"count": 1})
     return out
+
+
+def _fit_columns(page: dict[str, Any] | None) -> int:
+    """A page's columns made to fit the page as the model holds it, which is not always the
+    file's: a paper size with no name here, or margins a continuous section cannot change,
+    are not kept. 1 when they had to change, else 0."""
+    if page is None or "columns" not in page:
+        return 0
+    fitted = Schema.fit_columns(page["columns"], Schema.text_twips({"page": page}))
+    if fitted == page["columns"]:
+        return 0
+    if Schema.column_count(fitted) > 1:
+        page["columns"] = fitted
+    else:
+        del page["columns"]
+    return 1
 
 
 def _dropped_by_first_section(sect_pr: ET.Element | None) -> int:
@@ -2625,7 +3028,7 @@ def _content_width_of(sect_pr: ET.Element | None) -> int:
     return max(1, width - twips(pg_mar, "left", 1440) - twips(pg_mar, "right", 1440))
 
 
-_CHART_PART_RE = re.compile(r"^word/charts/[^/]+\.xml$")
+_CHART_PART_RE = re.compile(r"^word/charts/[^/]+\.xml\Z")
 
 
 # ─── Lists ───────────────────────────────────────────────────────────────
@@ -2749,10 +3152,10 @@ def _band_blocks_only(blocks: list[dict[str, Any]]) -> tuple[list[dict[str, Any]
     return out, images, charts
 
 
-_WORD_PART_RE = re.compile(r"^word/[^/]+[.]xml$")
-_BAND_PART_RE = re.compile(r"^word/(header|footer)\d*\.xml$")
-_BAND_RELS_RE = re.compile(r"^word/_rels/((?:header|footer)\d*\.xml)\.rels$")
-_HEX6_BARE_RE = re.compile(r"^[0-9A-F]{6}$")
+_WORD_PART_RE = re.compile(r"^word/[^/]+[.]xml\Z")
+_BAND_PART_RE = re.compile(r"^word/(header|footer)\d*\.xml\Z")
+_BAND_RELS_RE = re.compile(r"^word/_rels/((?:header|footer)\d*\.xml)\.rels\Z")
+_HEX6_BARE_RE = re.compile(r"^[0-9A-F]{6}\Z")
 
 
 def _field_token(instr: str) -> str:
@@ -2775,7 +3178,7 @@ def _toc_start(p: ET.Element) -> tuple[int, ET.Element] | None:
     """Where a paragraph starts a table of contents: its levels and the field's begin (or
     the `w:fldSimple`, whole in itself), or None when it holds none. PHP `tocStart()`."""
     opened: ET.Element | None = None
-    instr = ""
+    instr: list[str] = []
     for el in p.iter():
         name = _local(el.tag)
         if name == "fldSimple":
@@ -2784,13 +3187,13 @@ def _toc_start(p: ET.Element) -> tuple[int, ET.Element] | None:
                 return _toc_levels(simple), el
         elif name == "fldChar":
             if _w_attr(el, "fldCharType") == "begin":
-                opened, instr = el, ""
-            elif opened is not None and _TOC_INSTRUCTION.match(instr) is not None:
-                return _toc_levels(instr), opened
+                opened, instr = el, []
+            elif opened is not None and _TOC_INSTRUCTION.match("".join(instr)) is not None:
+                return _toc_levels("".join(instr)), opened
             else:
                 opened = None
         elif name == "instrText" and opened is not None:
-            instr += _text_content(el)
+            instr.append(_text_content(el))
     return None
 
 
@@ -2818,6 +3221,27 @@ def _toc_close(children: list[ET.Element], start: int, begin: ET.Element) -> tup
     return None
 
 
+def _path_to(root: ET.Element, at: ET.Element) -> list[ET.Element] | None:
+    """The elements from `root` down to `at`, both included."""
+    path = [root]
+    stack = [iter(root)]
+    while stack:
+        child = next(stack[-1], None)
+        if child is None:
+            stack.pop()
+            path.pop()
+            continue
+        path.append(child)
+        if child is at:
+            return path
+        stack.append(iter(child))
+    return None
+
+
+def _has_note(runs: list[dict[str, Any]]) -> bool:
+    return any("footnote" in run for run in runs)
+
+
 def _fields_balance(p: ET.Element) -> bool:
     """Whether every complex field in the paragraph begins and ends in it."""
     depth = 0
@@ -2843,14 +3267,14 @@ def _body_field(node: ET.Element, state: dict[str, Any]) -> dict[str, Any] | Non
     top = fields[-1] if fields else None
     if _local(node.tag) == "instrText":
         if top is not None and not top["separated"]:
-            top["instr"] += _text_content(node)
+            top["instr"].append(_text_content(node))
         return None
     kind = _w_attr(node, "fldCharType")
     if kind == "begin":
         if len(fields) >= _MAX_FIELD_DEPTH:
             state["fieldOverflow"] += 1
         else:
-            fields.append({"instr": "", "separated": False, "token": None, "text": "", "props": None})
+            fields.append({"instr": [], "separated": False, "token": None, "text": [], "deleted": [], "comments": {}, "props": None})
         return None
     if state["fieldOverflow"] > 0:
         state["fieldOverflow"] -= kind == "end"
@@ -2859,7 +3283,7 @@ def _body_field(node: ET.Element, state: dict[str, Any]) -> dict[str, Any] | Non
         return None
     if kind == "separate":
         top["separated"] = True
-        token = _field_token(top["instr"])
+        token = _field_token("".join(top["instr"]))
         if token != "" and all(f["separated"] and f["token"] is None for f in fields[:-1]):
             top["token"] = token
     elif kind == "end":
@@ -2973,23 +3397,24 @@ def _merge_runs(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     care.
     """
     merged: list[dict[str, Any]] = []
+    texts: list[list[str]] = []  # what each merged run's text is made of
     for run in runs:
         # A footnote run's text is always "", and it is never merged: two
         # identical footnotes in a row are two footnotes. A field is never merged
         # either, and a bookmark or a field with no text is still there.
-        if run["text"] == "" and "comments" in run and "footnote" not in run:
-            merged.append(dict(run))  # a point comment: no text, still there
-            continue
         is_note = "footnote" in run or "field" in run
-        if run["text"] == "" and not is_note and "bookmark" not in run:
+        point = run["text"] == "" and "comments" in run and not is_note  # a point comment: no text, still there
+        if run["text"] == "" and not is_note and not point and "bookmark" not in run:
             continue
-        if merged and not is_note and "footnote" not in merged[-1] and "field" not in merged[-1]:
-            a = {k: v for k, v in merged[-1].items() if k != "text"}
-            b = {k: v for k, v in run.items() if k != "text"}
-            if a == b:
-                merged[-1]["text"] += run["text"]
+        if merged and not is_note and not point and "footnote" not in merged[-1] and "field" not in merged[-1]:
+            if {**merged[-1], "text": ""} == {**run, "text": ""}:
+                texts[-1].append(run["text"])
                 continue
         merged.append(dict(run))  # its own copy: its text may grow
+        texts.append([run["text"]])
+    for run, pieces in zip(merged, texts):
+        if len(pieces) > 1:
+            run["text"] = "".join(pieces)
     return merged
 
 
@@ -3017,8 +3442,15 @@ def _rel_target_of_type(rels_xml: bytes, rel_type: str) -> str | None:
     return None
 
 
-def _leading_int(value: str) -> str:
-    """PHP's `(int)"3abc"` is 3 and `(int)"abc"` is 0 -- Python's `int()` throws
-    on both, so the cast needs spelling out."""
-    match = re.match(r"^[ \t\n\r\v\f]*[+-]?\d+", value)
-    return match.group(0) if match is not None else "0"
+def _int_of(value: str) -> int:
+    """PHP's `(int)` of an attribute: `3abc` is 3 and `abc` is 0, where Python's `int()`
+    throws on both; and one of any length is held to 64 bits."""
+    match = re.match(r"^[ \t\n\r\v\f]*[+-]?\d+", value, re.ASCII)
+    return php_int(match.group(0)) if match is not None else 0
+
+
+def _emu(value: str) -> int:
+    """An extent, or 0, which is no size, for one longer than any length: 15 digits at most,
+    as a shape's (`shape_reader`)."""
+    emu = _int_of(value)
+    return emu if abs(emu) < 10**15 else 0

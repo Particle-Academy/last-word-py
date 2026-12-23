@@ -44,10 +44,9 @@ and `1` differ, `[]` and `{}` are the same, `{"0": x}` is `[x]`. Python's own
 
 from __future__ import annotations
 
-import copy
 from typing import Any
 
-from ._php_array import canon, count, get, identical, is_array, pairs, values, without_key
+from ._php_array import canon, copied, count, get, identical, is_array, pairs, values, without_key
 from .doc_reducer import KINDS, apply_all_shared
 
 #: Block type => the list inside it that is diffed, and that list's kind.
@@ -92,9 +91,9 @@ class DocDiff:
         ops.extend(_list_ops("blocks", "/blocks", _list_of(a, "blocks"), _list_of(b, "blocks")))
 
         if DocDiff.same(apply_all_shared(a, ops), b):
-            return copy.deepcopy(ops)
+            return copied(ops)
 
-        return [{"op": "doc.replace", "doc": copy.deepcopy(b)}]
+        return [{"op": "doc.replace", "doc": copied(b)}]
 
     @staticmethod
     def equivalent(a: Any, b: Any) -> bool:

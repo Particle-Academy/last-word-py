@@ -27,11 +27,13 @@ held to the same strict alphabet as a review comment's. Mirrors PHP `Schema\\Rev
 from __future__ import annotations
 
 import hashlib
-import math
 import re
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Collection, Iterator
 
+from ..helpers.php import php_str
+from . import borders
 from . import comments as review
+from ._numbers import finite
 from .run_walk import MAX_DEPTH
 from .schema import Schema
 
@@ -91,6 +93,10 @@ _NAME_RULE = (
 
 #: Set on an owner whose mark is deleted, while a list of blocks is being accepted.
 _MARK_GONE = "\x00lastword:mark-deleted"
+
+#: Set by the .docx reader on an empty paragraph it kept only because the one before it has a
+#: deleted mark: gone again when nothing joins it.
+JOIN_TARGET = "\x00lastword:join-target"
 
 #: Marks a run `from_read()` accepted away, for the sweep that removes it.
 _GONE = "\x00lastword:revision-gone"
@@ -238,13 +244,16 @@ def is_date(date: Any) -> bool:
 # ─── The walk ────────────────────────────────────────────────────────────
 
 
-def map_doc(doc: Doc, on_owner: OwnerFn | None, on_run: RunFn | None) -> Doc:
+def map_doc(doc: Doc, on_owner: OwnerFn | None, on_run: RunFn | None, skip: Collection[int] | None = None) -> Doc:
     """The document with every run-bearing owner (a paragraph, a heading, a list item)
     passed to `on_owner` and every run to `on_run`, in reading order: an owner before its
     runs, a footnote's owners right after the run that carries it, then the page's bands.
     `where` is `body`, `footnote` or `band`. `doc` is untouched as long as the callbacks
-    copy what they change."""
-    walker = _Walker(on_owner, on_run)
+    copy what they change.
+
+    `skip` is for the reader, whose documents hold one object in many places: given one, no
+    band is walked, and no footnote whose block list's `id()` is in it."""
+    walker = _Walker(on_owner, on_run, skip)
     doc = dict(doc)
     if isinstance(doc.get("blocks"), list):
         doc["blocks"] = walker.blocks(doc["blocks"], "blocks", "body", 0)
@@ -262,9 +271,13 @@ def _entries(value: Any) -> Iterator[tuple[Any, Any]]:
 
 
 class _Walker:
-    def __init__(self, on_owner: OwnerFn | None, on_run: RunFn | None) -> None:
+    """One walk. A level of nesting is two frames at most, so `MAX_DEPTH` levels fit the
+    interpreter's own limit."""
+
+    def __init__(self, on_owner: OwnerFn | None, on_run: RunFn | None, skip: Collection[int] | None) -> None:
         self._on_owner = on_owner
         self._on_run = on_run
+        self._skip = skip
 
     def page(self, page: Doc, at: str) -> Doc:
         page = dict(page)
@@ -277,10 +290,10 @@ class _Walker:
     def blocks(self, blocks: list[Any], path: str, where: str, depth: int) -> list[Any]:
         if depth > MAX_DEPTH:
             return blocks
-        return [
-            self._block(block, f"{path}[{i}]", where, depth) if isinstance(block, dict) else block
-            for i, block in enumerate(blocks)
-        ]
+        out: list[Any] = []
+        for i, block in enumerate(blocks):
+            out.append(self._block(block, f"{path}[{i}]", where, depth) if isinstance(block, dict) else block)
+        return out
 
     def _block(self, block: Doc, at: str, where: str, depth: int) -> Doc:
         kind = block.get("type")
@@ -291,11 +304,11 @@ class _Walker:
         if kind == "quote" and isinstance(block.get("blocks"), list):
             return {**block, "blocks": self.blocks(block["blocks"], f"{at}.blocks", where, depth + 1)}
         if kind == "table":
-            return _map_cells(
-                block,
-                lambda inner, r, c: self.blocks(inner, f"{at}.rows[{r}].cells[{c}].blocks", where, depth + 1),
-            )
-        if kind == "pageBreak" and isinstance(block.get("page"), dict):
+            table = _cells_copied(block)
+            for r, c, cell in _cells(table):
+                cell["blocks"] = self.blocks(cell["blocks"], f"{at}.rows[{r}].cells[{c}].blocks", where, depth + 1)
+            return table
+        if kind == "pageBreak" and isinstance(block.get("page"), dict) and self._skip is None:
             return {**block, "page": self.page(block["page"], f"{at}.page")}
         return block
 
@@ -324,7 +337,7 @@ class _Walker:
                 if self._on_run is not None:
                     run = self._on_run(run, path, where, at, j)
                 note = run.get("footnote")
-                if isinstance(note, dict) and isinstance(note.get("blocks"), list):
+                if isinstance(note, dict) and isinstance(note.get("blocks"), list) and not (self._skip and id(note["blocks"]) in self._skip):
                     inner = "footnote" if where == "body" else where
                     blocks = self.blocks(note["blocks"], f"{path}.footnote.blocks", inner, depth + 1)
                     run = {**run, "footnote": {**note, "blocks": blocks}}
@@ -332,19 +345,25 @@ class _Walker:
         return {**owner, "runs": runs}
 
 
-def _map_cells(table: Doc, fn: Callable[[list[Any], Any, Any], list[Any]]) -> Doc:
-    """A table with each cell's block list replaced by what `fn(blocks, row, cell)` returns."""
+def _cells(table: Doc) -> Iterator[tuple[Any, Any, Doc]]:
+    """A table's cells that hold a block list, each with its row and place in it."""
+    for r, row in _entries(table.get("rows")):
+        for c, cell in _entries(row.get("cells")) if isinstance(row, dict) else ():
+            if isinstance(cell, dict) and isinstance(cell.get("blocks"), list):
+                yield r, c, cell
+
+
+def _cells_copied(table: Doc) -> Doc:
+    """A table whose rows and cells are its own, so a cell can be given other blocks."""
     if not isinstance(table.get("rows"), (list, dict)):
         return table
     rows = table["rows"].copy()
     for r, row in _entries(table["rows"]):
-        if not isinstance(row, dict) or not isinstance(row.get("cells"), (list, dict)):
-            continue
-        cells = row["cells"].copy()
-        for c, cell in _entries(row["cells"]):
-            if isinstance(cell, dict) and isinstance(cell.get("blocks"), list):
-                cells[c] = {**cell, "blocks": fn(cell["blocks"], r, c)}
-        rows[r] = {**row, "cells": cells}
+        if isinstance(row, dict) and isinstance(row.get("cells"), (list, dict)):
+            cells = row["cells"].copy()
+            for c, cell in _entries(row["cells"]):
+                cells[c] = dict(cell) if isinstance(cell, dict) else cell
+            rows[r] = {**row, "cells": cells}
     return {**table, "rows": rows}
 
 
@@ -413,7 +432,7 @@ class _Validation:
                 continue
             if self._entry(entry, f"{at}.{key}", key, PARAGRAPH_FORMAT_KEYS):
                 self._see_id(entry["id"], ("owner",), path, -1, None, None, False, f"{at}.{key}.id")
-        if not _has_text(owner):
+        if not has_text(owner):
             self._add(at, "a paragraph with a tracked change needs text: an empty one is not read back", "revision_text_empty")
         return owner
 
@@ -575,12 +594,13 @@ def _from_problem(from_: Any, keys: tuple[str, ...]) -> str | None:
     for key, value in _entries(from_):
         if key not in keys:
             return f'from holds formatting keys only ({", ".join(keys)}), not "{key}"'
-        if not _from_value_ok(key, value):
+        if not from_value_ok(key, value):
             return f"from.{key} is not a valid {key}"
     return None
 
 
-def _from_value_ok(key: Any, value: Any) -> bool:
+def from_value_ok(key: Any, value: Any) -> bool:
+    """Whether a value is one a format revision's `from` takes for this key."""
     if key in FLAGS or key == "keepNext":
         return isinstance(value, bool)
     if key in ("color", "highlight", "shading"):
@@ -590,17 +610,19 @@ def _from_value_ok(key: Any, value: Any) -> bool:
     if key == "align":
         return isinstance(value, str) and value in ("left", "center", "right", "justify")
     if key == "borders":
-        return isinstance(value, (dict, list))
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or isinstance(value, float) and not math.isfinite(value):
+        return borders.valid(value)
+    number = finite(value)
+    if number is None:
         return False
     if key in ("size", "lineHeight"):
-        return value > 0
+        return number > 0
     if key in ("letterSpacing", "spaceAfter"):
         return True
-    return key in ("spaceBefore", "indentLeft", "indentRight") and value >= 0
+    return key in ("spaceBefore", "indentLeft", "indentRight") and number >= 0
 
 
-def _has_text(owner: Doc) -> bool:
+def has_text(owner: Doc) -> bool:
+    """Whether an owner has anything a revision can be about: text, or a footnote mark."""
     runs = owner.get("runs")
     for run in runs if isinstance(runs, list) else []:
         if isinstance(run, dict) and ("footnote" in run or isinstance(run.get("text"), str) and run["text"] != ""):
@@ -657,7 +679,7 @@ def repair(doc: Doc, notes: list[dict[str, str]]) -> Doc:
         if kind == "format" and isinstance(entry.get("from"), (dict, list)):
             kept: Doc = {}
             for key, value in _entries(entry["from"]):
-                if key in format_keys and _from_value_ok(key, value):
+                if key in format_keys and from_value_ok(key, value):
                     kept[key] = value
                 else:
                     note(f"{path}.from.{key}", "dropped a from key that is not valid formatting")
@@ -700,6 +722,9 @@ def accept_blocks(blocks: list[Any]) -> tuple[list[Any], list[int]]:
     - Nothing to join (a table or an image next, the end of a cell, a quote, a footnote or
       the body) and the paragraph stays where it is, unless accepting left it with no
       runs, when it goes. A list item with nested items keeps its place.
+    - A footnote left with nothing goes, and its mark with it.
+    - Past `MAX_DEPTH`, deeper than any file nests, nothing is returned: text this walk never
+      reached could be deleted text.
 
     One entry out per block in: a block joined into the next is None. Also how many
     revisions each block carried."""
@@ -717,12 +742,25 @@ def accept_blocks(blocks: list[Any]) -> tuple[list[Any], list[int]]:
         if isinstance(block, dict):
             map_doc({"blocks": [block]}, count, count)
         counts.append(len(ids))
-    return _accept_list(blocks, 0), counts
+    return _Accept().blocks(blocks, 0), counts
+
+
+def ids(blocks: list[Any]) -> set[str]:
+    """The id of every revision these blocks carry."""
+    found: set[str] = set()
+
+    def look(carrier: Doc, *_: Any) -> Doc:
+        for entry in (carrier.get("revision") or {}).values():
+            found.add(entry["id"])
+        return carrier
+
+    map_doc({"blocks": blocks}, look, look)
+    return found
 
 
 def accepted_blocks(blocks: list[Any]) -> list[Any]:
     """`accept_blocks()` with the blocks that joined the next one left out."""
-    return [block for block in accept_blocks(blocks)[0] if block is not None]
+    return _kept(_Accept().blocks(blocks, 0))
 
 
 def _runs_of(owner: Doc) -> list[Any]:
@@ -730,128 +768,170 @@ def _runs_of(owner: Doc) -> list[Any]:
     return runs if isinstance(runs, list) else []
 
 
-def _accept_list(blocks: list[Any], depth: int) -> list[Any]:
-    if depth > MAX_DEPTH:
-        return blocks
-    # Every paragraph, heading, list and list item here is a fresh dict: joined in place below.
-    out = [_accept_one(block, depth) if isinstance(block, dict) else block for block in blocks]
-    for i, block in enumerate(out):
-        if not isinstance(block, dict):
-            continue
-        after = out[i + 1] if i + 1 < len(out) else None
-        next_ = after if isinstance(after, dict) else {}
-        next_text = next_.get("type") in ("paragraph", "heading")
+class _Accept:
+    """One pass of accepting. A footnote's blocks that sit in several places are accepted
+    once, and the result shared."""
+
+    def __init__(self) -> None:
+        self._notes: dict[int, list[Any]] = {}
+
+    def blocks(self, blocks: list[Any], depth: int) -> list[Any]:
+        """One entry out per block in: a block joined into the next is None."""
+        if depth > MAX_DEPTH:
+            return []
+        # Every paragraph, heading, list and list item here is a fresh dict: joined in place below.
+        out: list[Any] = []
+        for block in blocks:
+            out.append(self._one(block, depth) if isinstance(block, dict) else block)
+        # The runs on their way to the paragraph they join, joined there in one go.
+        carried: list[list[Any]] = []
+        for i, block in enumerate(out):
+            if not isinstance(block, dict):
+                continue
+            next_ = out[i + 1] if i + 1 < len(out) and isinstance(out[i + 1], dict) else {}
+            next_text = next_.get("type") in ("paragraph", "heading")
+            kind = block.get("type")
+            if kind in ("paragraph", "heading"):
+                gone = block.pop(_MARK_GONE, False)
+                if gone and (next_text or _first_item(next_) is not None):
+                    carried.append(_runs_of(block))
+                    out[i] = None
+                    continue
+                if carried:
+                    block["runs"] = _joined([*carried, _runs_of(block)])
+                    carried = []
+                if gone and not _runs_of(block):
+                    out[i] = None
+            elif kind == "list" and isinstance(block.get("items"), list) and block["items"]:
+                items = block["items"]
+                last = items[-1]
+                gone = isinstance(last, dict) and last.pop(_MARK_GONE, False)
+                if gone and next_text and len(items) == 1:
+                    carried.append(_runs_of(last))
+                    out[i] = None
+                    continue
+                if carried:
+                    items[0]["runs"] = _joined([*carried, _runs_of(items[0])])
+                    carried = []
+                if gone and next_text:
+                    carried.append(_runs_of(items.pop()))
+                elif gone and not _runs_of(last):
+                    items.pop()
+                    if not items:
+                        out[i] = None
+        for i, block in enumerate(out):
+            if isinstance(block, dict) and block.pop(JOIN_TARGET, False) and not _runs_of(block):
+                out[i] = None  # nothing joined it: the empty paragraph it was
+        return out
+
+    def _one(self, block: Doc, depth: int) -> Doc:
         kind = block.get("type")
-        if kind in ("paragraph", "heading") and _MARK_GONE in block:
-            runs = _runs_of(block)
-            items = next_.get("items") if next_.get("type") == "list" else None
-            if next_text:
-                next_["runs"] = _join_runs(runs, _runs_of(next_))
-                out[i] = None
-            elif isinstance(items, list) and items and isinstance(items[0], dict):
-                items[0]["runs"] = _join_runs(runs, _runs_of(items[0]))
-                out[i] = None
-            else:
-                del block[_MARK_GONE]
-                if not runs:
-                    out[i] = None
-        elif kind == "list" and isinstance(block.get("items"), list) and block["items"]:
-            items = block["items"]
-            last = items[-1]
-            if isinstance(last, dict) and _MARK_GONE in last:
-                if next_text:
-                    next_["runs"] = _join_runs(_runs_of(last), _runs_of(next_))
-                    items.pop()
-                elif not _runs_of(last):
-                    items.pop()
-                else:
-                    del last[_MARK_GONE]
-                if not items:
-                    out[i] = None
-    return out
+        if kind in ("paragraph", "heading"):
+            return self._owner(block, depth)
+        if kind == "list" and isinstance(block.get("items"), list):
+            return {**block, "items": self._items(block["items"], depth, True)}
+        if kind == "quote" and isinstance(block.get("blocks"), list):
+            return {**block, "blocks": _kept(self.blocks(block["blocks"], depth + 1))}
+        if kind == "table":
+            table = _cells_copied(block)
+            for _r, _c, cell in _cells(table):
+                cell["blocks"] = _kept(self.blocks(cell["blocks"], depth + 1))
+            return table
+        return block
 
+    def _owner(self, owner: Doc, depth: int) -> Doc:
+        """A paragraph, heading or list item: its runs accepted (a footnote's blocks too), its
+        own `revision` gone, and `_MARK_GONE` when its mark was deleted."""
+        owner = dict(owner)
+        if isinstance(owner.get("runs"), list):
+            runs: list[Any] = []
+            for run in accept_runs(owner["runs"]):
+                note = run.get("footnote") if isinstance(run, dict) else None
+                if isinstance(note, dict) and isinstance(note.get("blocks"), list):
+                    key = id(note["blocks"])
+                    if key not in self._notes:
+                        self._notes[key] = _kept(self.blocks(note["blocks"], depth + 1))
+                    if note["blocks"] and not self._notes[key]:
+                        continue
+                    run = {**run, "footnote": {**note, "blocks": self._notes[key]}}
+                runs.append(run)
+            owner["runs"] = runs
+        if "revision" in owner:
+            rev = owner.pop("revision")
+            if isinstance(rev, dict) and "delete" in rev:
+                owner[_MARK_GONE] = True
+        return owner
 
-def _accept_one(block: Doc, depth: int) -> Doc:
-    kind = block.get("type")
-    if kind in ("paragraph", "heading"):
-        return _accept_owner(block, depth)
-    if kind == "list" and isinstance(block.get("items"), list):
-        return {**block, "items": _accept_items(block["items"], depth, True)}
-    if kind == "quote" and isinstance(block.get("blocks"), list):
-        return {**block, "blocks": _kept(_accept_list(block["blocks"], depth + 1))}
-    if kind == "table":
-        return _map_cells(block, lambda inner, r, c: _kept(_accept_list(inner, depth + 1)))
-    return block
-
-
-def _accept_owner(owner: Doc, depth: int) -> Doc:
-    """A paragraph, heading or list item: its runs accepted (a footnote's blocks too), its
-    own `revision` gone, and `_MARK_GONE` when its mark was deleted."""
-    owner = dict(owner)
-    if isinstance(owner.get("runs"), list):
-        runs = accept_runs(owner["runs"])
-        for j, run in enumerate(runs):
-            note = run.get("footnote") if isinstance(run, dict) else None
-            if isinstance(note, dict) and isinstance(note.get("blocks"), list):
-                runs[j] = {**run, "footnote": {**note, "blocks": _kept(_accept_list(note["blocks"], depth + 1))}}
-        owner["runs"] = runs
-    if "revision" in owner:
-        rev = owner.pop("revision")
-        if isinstance(rev, dict) and "delete" in rev:
-            owner[_MARK_GONE] = True
-    return owner
-
-
-def _accept_items(items: list[Any], depth: int, top: bool) -> list[Any]:
-    """List items accepted, each joined to the next sibling when its mark is deleted. The
-    last one keeps the flag at the top level, where the list's caller may join it to the
-    paragraph after the list."""
-    if depth > MAX_DEPTH:
-        return items
-    fresh: list[Any] = []
-    for item in items:
-        if isinstance(item, dict):
-            item = _accept_owner(item, depth)
+    def _items(self, items: list[Any], depth: int, top: bool) -> list[Any]:
+        """List items accepted, each joined to the next sibling when its mark is deleted. The
+        last one keeps the flag at the top level, where the list's caller may join it to the
+        paragraph after the list."""
+        if depth > MAX_DEPTH:
+            return []
+        out: list[Any] = []
+        carried: list[list[Any]] = []
+        for k, item in enumerate(items):
+            if not isinstance(item, dict):
+                out.append(item)
+                continue
+            item = self._owner(item, depth)
             if isinstance(item.get("children"), list):
-                item["children"] = _accept_items(item["children"], depth + 1, False)
+                item["children"] = self._items(item["children"], depth + 1, False)
                 if not item["children"]:
                     del item["children"]
-        fresh.append(item)
+            gone = _MARK_GONE in item and not item.get("children")  # with nested items it keeps its place
+            if gone and k + 1 < len(items) and isinstance(items[k + 1], dict):
+                carried.append(_runs_of(item))
+                continue
+            if carried:
+                item["runs"] = _joined([*carried, _runs_of(item)])
+                carried = []
+            if gone and top and k + 1 == len(items):
+                out.append(item)  # the caller may join it to the paragraph after the list
+                continue
+            item.pop(_MARK_GONE, None)
+            if not gone or _runs_of(item):
+                out.append(item)
+        return out
+
+
+def _first_item(block: Doc) -> Doc | None:
+    """A list's first item, when there is one to join."""
+    items = block.get("items") if block.get("type") == "list" else None
+    return items[0] if isinstance(items, list) and items and isinstance(items[0], dict) else None
+
+
+def _joined(parts: list[list[Any]]) -> list[Any]:
+    """Run lists as one paragraph's: where two meet, two runs with the same formatting become
+    one, as the reader merges them. Linear in the runs and in their text."""
     out: list[Any] = []
-    for k, item in enumerate(fresh):
-        if not isinstance(item, dict) or _MARK_GONE not in item:
-            out.append(item)
-            continue
-        after = fresh[k + 1] if k + 1 < len(fresh) else None
-        if item.get("children"):
-            del item[_MARK_GONE]  # keeps its place: see accept_blocks()
-            out.append(item)
-        elif isinstance(after, dict):
-            after["runs"] = _join_runs(_runs_of(item), _runs_of(after))
-        elif top:
-            out.append(item)  # the caller may join it to the paragraph after the list
-        elif _runs_of(item):
-            del item[_MARK_GONE]
-            out.append(item)
+    texts: list[str] = []  # what the last run's text is made of, when it is of several
+    for runs in parts:
+        for j, run in enumerate(runs):
+            if j == 0 and out and _alike(out[-1], run):
+                texts = texts or [out[-1]["text"]]
+                texts.append(run["text"])
+                continue
+            if texts:
+                out[-1] = {**out[-1], "text": "".join(texts)}
+                texts = []
+            out.append(run)
+    if texts:
+        out[-1] = {**out[-1], "text": "".join(texts)}
     return out
 
 
-def _join_runs(a: list[Any], b: list[Any]) -> list[Any]:
-    """Two run lists as one paragraph's: where they meet, two runs with the same formatting
-    become one, as the reader merges them."""
-    last = a[-1] if a else None
-    first = b[0] if b else None
-    if (
-        isinstance(last, dict)
-        and isinstance(first, dict)
-        and isinstance(last.get("text"), str)
-        and isinstance(first.get("text"), str)
-        and "footnote" not in last
-        and "footnote" not in first
-        and {**last, "text": ""} == {**first, "text": ""}
-    ):
-        return [*a[:-1], {**last, "text": last["text"] + first["text"]}, *b[1:]]
-    return [*a, *b]
+def _alike(a: Any, b: Any) -> bool:
+    """Whether two runs of text differ in nothing but their text."""
+    return (
+        isinstance(a, dict)
+        and isinstance(b, dict)
+        and isinstance(a.get("text"), str)
+        and isinstance(b.get("text"), str)
+        and "footnote" not in a
+        and "footnote" not in b
+        and {**a, "text": ""} == {**b, "text": ""}
+    )
 
 
 def _kept(blocks: list[Any]) -> list[Any]:
@@ -896,9 +976,9 @@ def describe(doc: Doc) -> str | None:
             if not isinstance(entry, dict):
                 continue
             if kind in ("moveFrom", "moveTo"):
-                seen["move"].add(str(entry.get("name") or ""))
+                seen["move"].add(php_str(entry.get("name")))
             elif kind in ("insert", "delete", "format"):
-                seen[kind].add(str(entry.get("id") or ""))
+                seen[kind].add(php_str(entry.get("id")))
         return carrier
 
     map_doc(doc, count, count)
@@ -913,21 +993,23 @@ def describe(doc: Doc) -> str | None:
 # ─── Reading ─────────────────────────────────────────────────────────────
 
 
-def from_read(doc: Doc) -> tuple[Doc, int]:
-    """What the reader built, brought inside the rules: run once over the whole document
-    after it is read, so ids and move names can be judged across paragraphs. Nothing here
-    drops text a revision carries.
+def from_read(blocks: list[Any], shared: Collection[int] = frozenset()) -> tuple[list[Any], int]:
+    """What the reader built, brought inside the rules: run once over the whole body after it
+    is read, so ids and move names can be judged across paragraphs. Nothing here drops text a
+    revision carries.
 
     - A move whose source or destination is missing, broken up, or in a footnote becomes
-      what it is on its own: moved-away text a deletion, moved-here text an insertion.
+      what it is on its own: moved-away text a deletion, moved-here text an insertion. So
+      does text that arrived here and was then moved away.
     - Past `MAX_REVISIONS`, revisions are accepted, as the default read accepts every one.
     - Ids become r1, r2 ... in reading order, split where one element's runs stopped being
       one revision. A move keeps its file name when that is a valid one used by one move,
       else becomes move1, move2 ...
     - Keys come out in a fixed order, so a document read twice is identical.
 
-    Also returns how many revisions were changed or accepted here."""
-    paired = _paired_moves(doc)
+    `shared` is the `id()` of each footnote block list that sits in several places and
+    carries no revision. Also returns how many revisions were changed or accepted here."""
+    paired = _paired_moves(blocks, shared)
     degraded: set[str] = set()
 
     def degrade(run: Doc, *_: Any) -> Doc:
@@ -943,21 +1025,24 @@ def from_read(doc: Doc) -> tuple[Doc, int]:
             rev.setdefault(alone, {k: v for k, v in entry.items() if k != "name"})
         return {**run, "revision": rev}
 
-    doc = map_doc(doc, None, degrade)
+    doc = map_doc({"blocks": blocks}, None, degrade, shared)
     canon = _Canon()
-    doc = map_doc(doc, canon.owner, canon.run)
+    doc = map_doc(doc, canon.owner, canon.run, shared)
     if canon.over:
 
-        def sweep(owner: Doc, *_: Any) -> Doc:
+        def sweep(owner: Doc, path: str, *_: Any) -> Doc:
             if not isinstance(owner.get("runs"), list):
                 return owner
-            return {**owner, "runs": [r for r in owner["runs"] if not (isinstance(r, dict) and _GONE in r)]}
+            owner = {**owner, "runs": [r for r in owner["runs"] if not (isinstance(r, dict) and _GONE in r)]}
+            if "revision" in owner and not has_text(owner):
+                canon.over.update(f"{kind}|{path}" for kind in owner.pop("revision"))  # nothing left for it to be about
+            return owner
 
-        doc = map_doc(doc, sweep, None)
-    return doc, len(degraded) + len(canon.over) + canon.fields
+        doc = map_doc(doc, sweep, None, shared)
+    return doc["blocks"], len(degraded) + len(canon.over) + canon.fields
 
 
-def _paired_moves(doc: Doc) -> set[str]:
+def _paired_moves(blocks: list[Any], shared: Collection[int]) -> set[str]:
     """The move names with a sound source and destination."""
     moves: dict[str, dict[str, Any]] = {}
     ordinal = 0
@@ -974,12 +1059,13 @@ def _paired_moves(doc: Doc) -> set[str]:
             move = moves.setdefault(entry.get("name", ""), {"from": None, "to": None, "ok": True, "text": _digests()})
             _digest(move["text"][direction], run)
             last = move[direction]
-            if where != "body" or "footnote" in run or (last is not None and last != ordinal - 1):
+            passing = kind == "moveFrom" and ("insert" in rev or "moveTo" in rev)
+            if where != "body" or passing or "footnote" in run or (last is not None and last != ordinal - 1):
                 move["ok"] = False
             move[direction] = ordinal
         return run
 
-    map_doc(doc, None, look)
+    map_doc({"blocks": blocks}, None, look, shared)
     return {
         name
         for name, move in moves.items()
@@ -1001,6 +1087,7 @@ class _Canon:
         self._name_map: dict[str, str] = {}  # file name -> model name
         self._names: set[str] = set()  # model names in use
         self._total = 0
+        self._last_move = 0  # the last move1, move2 ... tried: a name once taken stays taken
 
     def _assign(self, temp: str, owner: str, index: int, link: str | None, arrival: str | None) -> str | None:
         seen = self._seen.get(temp)
@@ -1070,10 +1157,9 @@ class _Canon:
     def _name(self, file: str) -> str:
         if file not in self._name_map:
             model = file if is_id(file) and file not in self._names else None
-            n = 1
             while model is None:
-                model = None if f"move{n}" in self._names else f"move{n}"
-                n += 1
+                self._last_move += 1
+                model = None if f"move{self._last_move}" in self._names else f"move{self._last_move}"
             self._name_map[file] = model
             self._names.add(model)
         return self._name_map[file]

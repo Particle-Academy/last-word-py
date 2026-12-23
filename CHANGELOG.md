@@ -92,21 +92,37 @@ minor.
 
 ### Fixed
 
-- **A number no integer can hold no longer stops a read.** A page size, column count or font size such as `1e999` in a `.docx` or `.odt` raised `OverflowError` out of `read()`; it now saturates, as PHP's `(int)` does. The same went for a heading level of `Infinity` in `validate()` and `"1e999"` in `validate_and_repair()`. Only ASCII digits count as numbers now, as in PHP. **Consumer action:** none.
+- **No number stops a read or a check.** A page size, column count, picture size or list level of `1e999`, or of 400 or 5,000 digits, in a `.docx` or `.odt` raised `OverflowError` or `ValueError` out of `read()`; a picture size that long is now left off, and any other saturates. `validate()`, `validate_and_repair()` and `describe()` answer for any value in any field, an integer of 5,000 digits or an object where a string belongs included. Only ASCII digits count as numbers. **Consumer action:** none.
+
+- **BREAKING: `validate()` refuses a number that is not finite, wherever a number goes:** a picture, chart or table size, a column weight, a chart's data and labels, a header's text size, as well as a run's `size` and `letterSpacing` and a paragraph's spacing and indents. An integer too large for a double, such as `10**400`, counts as not finite; it used to raise from `to_bytes()`. **Consumer action:** none, unless you send one.
+
+- **BREAKING: `read()` returns only what `validate()` accepts.** A value the model cannot hold is left out and counted in `unrepresented`. As `format-approximated`: a border style such as `thick` or `wave` (the border reads as a single line), a border width, font size or line height of 0 or less, a colour that is not six hex digits, a table wider than its column, a column of negative width. As `layout-not-preserved`: a negative header or footer distance, a page frame with no room inside it, columns that do not fit the page, a page break in a footnote. They used to come back as they were, and writing the document raised. **Consumer action:** none, unless you read such a value yourself.
+
+- **BREAKING: `validate()` refuses blocks nested deeper than a file can hold** (`nesting_too_deep`). The quotes (2 each), tables (3) and text boxes (9) around a block may add up to 240: 120 quotes, or 80 tables. Deeper ones were written as a file `read()` then refused. `validate_and_repair()` and `read()` replace what is deeper with what it holds, and `read()` counts it (`nested-block`). `reduce()` and `diff()` copy a document of any depth. **Consumer action:** none.
 
 - **Characters XML cannot hold no longer make a file unreadable.** U+0000 to U+001F (but for tab and line breaks), lone surrogates, U+FFFE and U+FFFF are dropped from every text and attribute as it is written. **Consumer action:** none.
+
+- **A footnote mark is kept** inside a `w:fldSimple` (it stands after the field), in a paragraph that holds nothing else but a picture or a page break, and in a text box the model does not keep, whose footnotes follow its text. The mark of a footnote whose text is all deleted goes with it. **Consumer action:** none.
+
+- **A colour with a line break after it is refused.** `"#FF0000\n"` used to pass `validate()`. **Consumer action:** none, unless you send one.
 
 - A picture whose base64 leaves its padding off is written, as PHP writes it, instead of
   turning into its alt text.
 
 - **`read()` no longer returns moved text twice.** A tracked move's source (`w:moveFrom`) is dropped, as accepting it does; before, the passage appeared where it left and where it arrived. **To do:** nothing, unless you removed the duplicates yourself.
-- **`read()` joins a paragraph whose mark was deleted to the next one**, as Word's Accept All does, instead of keeping two paragraphs. The joined paragraph has the following one's properties. **To do:** nothing, unless you relied on the paragraph count of a file with tracked deletions.
+- **`read()` joins a paragraph whose mark was deleted to the next one**, as Word's Accept All does, instead of keeping two paragraphs. The joined paragraph has the following one's properties. A deleted mark joins the empty paragraph after it, and not the one after that. **To do:** nothing, unless you relied on the paragraph count of a file with tracked deletions.
 
 - **`mc:AlternateContent` reads one branch, and never drops its text.** In a paragraph both the choice and its fallback were read, so the text appeared twice; in a run, between paragraphs and in a header it was lost. `read()` now takes the choice it understands, else the fallback, and reads markup it can do neither with as its text, reported as `shape`. **To do:** nothing, unless you removed the duplicates yourself.
 
 ### Security
 
-- **An XML part nested past 257 elements deep is refused**, the limit PHP and Node enforce (PHP 0.22.0). Expat has no ceiling of its own, so a `.docx` part nested a hundred thousand deep used to be built in full; it is now a part that does not parse, counted as each element opens, so a `word/document.xml` past the limit makes `read()` raise `RuntimeError` instead of returning a truncated document. The `.odt` reader already had this limit. **Consumer action:** none; no real file nests that deep.
+- **BREAKING: an XML part nested past 257 elements deep is refused.** Each element is counted as it opens, so a `word/document.xml` past the limit makes `read()` raise `RuntimeError`; the same goes for every other part, `[Content_Types].xml` included. The `.odt` reader already had this limit. **Consumer action:** none; no real file nests that deep.
+
+- **What a file costs to read is in proportion to what it holds.** A file of a few KB could take a gigabyte of memory: text under nested elements is now read once instead of once a level, and a header many sections change to, a footnote many marks name, a chart or a picture shown many times is held once. Wide tables with merged cells and long runs of deleted paragraph marks no longer take time with the square of their number. **Consumer action:** a header, footnote or chart shown in several places may be one object in the model `read()` returns; `copy.deepcopy()` it before you change one place only (or edit with `reduce()`, which does).
+
+- **BREAKING: one document repeats at most 20 MB of headers, footers, footnotes and charts** (counted in the XML of what is repeated; the first is free). Past that a page keeps the header it has, a mark or a drawing is left out, and each is counted in `unrepresented` (`layout-not-preserved`, `structure-not-recovered`, `chart`). The 32 MiB limit on header and footer images counts every place that shows one. **Consumer action:** none; a 10 KB letterhead can still alternate 2,000 times.
+
+- **Everything a file or a model names is checked or escaped before it reaches XML:** the borders in a tracked change's old formatting face the rules any border does, the writer writes only the border styles it has, and an image's type is PNG or JPEG. **Consumer action:** none.
 
 ## [0.13.0] - 2026-12-22
 

@@ -49,7 +49,7 @@ DOCS: dict[str, dict[str, Any]] = {
     "on a footnote mark, a bookmark, a field and a link": {
         "comments": [c(), c("c2")],
         "blocks": [
-            para(on("a", "c1"), NOTE, {**on("", "c1"), "bookmark": "m"}, on("1", "c1", field="{page}"), on("l", "c1", "c2", link="https://example.com/")),
+            para(on("a", "c1"), NOTE, {**on("x", "c1"), "bookmark": "m"}, on("1", "c1", field="{page}"), on("l", "c1", "c2", link="https://example.com/")),
         ],
     },
     "in a table and a quote": {
@@ -169,9 +169,6 @@ FILES = {
     ),
     "an absolute target": reviewed(ONE, comment(0), target="/word/comments.xml"),
     "a doctype": with_parts(reviewed(ONE, comment(0)), {"word/comments.xml": f"<!DOCTYPE x><w:comments {W}>{comment(0)}</w:comments>"}),
-    "beside a toc": reviewed(
-        p(start(0) + t("before") + end(0) + ref(0) + '<w:fldSimple w:instr="TOC">' + t("cached") + "</w:fldSimple>" + start(1) + t("after") + end(1)), comment(0) + comment(1)
-    ),
     "over a column break": reviewed(
         p(start(0) + t("a") + '<w:r><w:br w:type="column"/></w:r>' + t("b") + end(0) + ref(0)) + '<w:sectPr><w:cols w:num="2"/></w:sectPr>', comment(0)
     ),

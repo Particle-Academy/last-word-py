@@ -108,7 +108,7 @@ DOCS: dict[str, dict[str, Any]] = {
             para(*(run("x", insert=rev(f"d{i}", date=d)) for i, d in enumerate(("2026-02-30T00:00:00Z", "2026-01-01", None, 5, "2026-01-01T00:00:00.1234567+14:59")))),
             para(run("a", moveFrom=rev("m1")), run("b", moveTo=move("m2", "bad name")), run("c", moveTo=move("m3", 4))),
             para(*(run("x", format=rev(f"g{i}", **({} if f is None else {"from": f}))) for i, f in enumerate((None, 5, [1], [], {"link": "x"}, {"bold": 1}, {"color": "red"}, {"color": "#abcdef"}, {"size": 0}, {"size": "9"}, {"font": ""}, {"font": "a" + BIDI}, {"letterSpacing": -1.5}, {"highlight": 4})))),
-            *(para("x", revision={"format": rev(f"p{i}", **{"from": f})}) for i, f in enumerate(({"align": "middle"}, {"align": "justify", "borders": [], "keepNext": False, "shading": "#fff"}, {"borders": 5}, {"spaceBefore": -1}, {"spaceAfter": -1}, {"indentLeft": 0, "indentRight": 1, "lineHeight": 0}, {"bold": True}))),
+            *(para("x", revision={"format": rev(f"p{i}", **{"from": f})}) for i, f in enumerate(({"align": "middle"}, {"align": "justify", "borders": {}, "keepNext": False, "shading": "#fff"}, {"borders": 5}, {"spaceBefore": -1}, {"spaceAfter": -1}, {"indentLeft": 0, "indentRight": 1, "lineHeight": 0}, {"bold": True}))),
         ],
     },
     "places that are wrong": {
@@ -148,7 +148,16 @@ def test_revisions_are_php_s_in_every_function(php_oracle) -> None:
 
 @pytest.mark.parity
 def test_the_default_read_accepts_what_php_accepts(php_oracle) -> None:
-    assert_parity(DOCS)
+    # Joining into a paragraph all of whose text went is this package's own rule: see
+    # `test_the_default_read_ends_a_join_at_the_paragraph_whose_text_moved_away`.
+    edited = copy.deepcopy(EDITED)
+    del edited["blocks"][1]["revision"]["delete"]
+    assert_parity({**DOCS, "every kind": edited})
+
+
+def test_the_default_read_ends_a_join_at_the_paragraph_whose_text_moved_away() -> None:
+    blocks = last_word.read(last_word.to_bytes(EDITED))["blocks"]
+    assert ["".join(run["text"] for run in block["runs"]) for block in blocks[1:3]] == ["Growth was!plain", "moved text"]
 
 
 # ---------------- files other producers wrote ----------------
@@ -191,6 +200,7 @@ BODIES = {
     "a move over two paragraphs": p(f'<w:moveFromRangeStart w:id="1" w:name="m" {A}/>' + el("moveFrom", t("one ")), "") + p(el("moveFrom", t("two")) + '<w:moveFromRangeEnd w:id="1"/>') + p(rng("moveTo", "m", el("moveTo", t("one two")))),
     "a move with a name the model cannot hold": p(rng("moveFrom", "my move", el("moveFrom", t("a"))) + rng("moveFrom", "move1", el("moveFrom", t("b")), 8)) + p(rng("moveTo", "my move", el("moveTo", t("a"))) + rng("moveTo", "move1", el("moveTo", t("b")), 8)),
     "a move without ranges": p(el("moveFrom", t("a")) + el("moveFrom", t("b")) + el("moveTo", t("ab"))),
+    "a move of whole paragraphs": f'<w:moveFromRangeStart w:id="1" w:name="m" {A}/>' + p(el("moveFrom", t("one"))) + '<w:moveFromRangeEnd w:id="1"/>' + p(t("x")) + f'<w:moveToRangeStart w:id="2" w:name="m" {A}/>' + p(el("moveTo", t("one"))) + '<w:moveToRangeEnd w:id="2"/>',
     "half a move": p(rng("moveFrom", "m", el("moveFrom", t("a"))) + t("b")),
     "a move that changed": p(rng("moveFrom", "m", el("moveFrom", t("a")))) + p(rng("moveTo", "m", el("moveTo", t("b")))),
     "formatting": p(t("a", RPR.format(el("rPrChange", "<w:rPr><w:i/><w:sz w:val=\"30\"/></w:rPr>"))) + t("b", RPR.format(el("rPrChange", "<w:rPr/>"))) + t("c", RPR.format(el("rPrChange")))),
@@ -205,7 +215,6 @@ BODIES = {
     "tables, rows and cells": CELL.format(tbl=el("tblPrChange", "<w:tblPr/>"), row=el("ins") + el("trPrChange", "<w:trPr/>"), cell=el("cellIns") + el("tcPrChange", "<w:tcPr/>")),
     "sections": p(t("a")) + f'<w:sectPr>{el("sectPrChange", "<w:sectPr/>")}</w:sectPr>',
     "authors and dates": p("".join(el("ins", t(str(i)), attrs) + t("|") for i, attrs in enumerate(('', 'w:author=""', f'w:author=" x{BIDI} "', f'w:author="{ZWSP}"', 'w:author="A" w:date="yesterday"', 'w:author="A" w:date="2026-02-30T00:00:00Z"', f'w:author="{"y" * 300}"')))),
-    "links and fields": p(el("ins", f'<w:hyperlink w:anchor="nowhere">{t("a")}</w:hyperlink><w:fldSimple w:instr=" PAGE ">{t("1")}</w:fldSimple>') + el("del", f'<w:fldSimple w:instr=" PAGE ">{d("2")}</w:fldSimple>') + f'<w:hyperlink w:anchor="nowhere">{el("ins", t("b"))}{t("c")}</w:hyperlink>'),
     "deleted field code": p(el("del", '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:delInstrText> PAGE </w:delInstrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>' + d("3") + '<w:r><w:fldChar w:fldCharType="end"/></w:r>') + t("x")),
     "one element, split runs": p(el("ins", t("a") + t("b", "<w:rPr><w:b/></w:rPr>") + '<w:bookmarkStart w:id="4" w:name="here"/>' + t("c") + '<w:bookmarkEnd w:id="4"/>')),
     "another namespace": p(t("a")).replace("<w:p>", '<w:p><x:ins xmlns:x="urn:other"/>'),
@@ -233,6 +242,15 @@ def test_other_producers_files_read_as_php_reads_them(options: dict[str, Any], p
 
 
 # ---------------- what a consumer relies on ----------------
+
+
+def test_a_whole_deleted_field_is_deleted_text() -> None:
+    body = p(el("ins", f'<w:hyperlink w:anchor="nowhere">{t("a")}</w:hyperlink><w:fldSimple w:instr=" PAGE ">{t("1")}</w:fldSimple>') + el("del", f'<w:fldSimple w:instr=" PAGE ">{d("2")}</w:fldSimple>') + f'<w:hyperlink w:anchor="nowhere">{el("ins", t("b"))}{t("c")}</w:hyperlink>')
+    doc = last_word.read(docx(body), preserve_tracked_changes=True)
+    assert [(r["text"], r.get("field"), *r.get("revision", {})) for r in doc["blocks"][0]["runs"]] == [
+        ("a", None, "insert"), ("1", "{page}", "insert"), ("2", None, "delete"), ("b", None, "insert"), ("c", None),
+    ]
+    assert doc["unrepresented"] == [{"where": "/blocks", "kind": "link", "count": 3}]
 
 
 def test_a_kept_document_writes_back_the_same_changes() -> None:

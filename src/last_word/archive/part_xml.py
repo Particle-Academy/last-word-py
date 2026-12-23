@@ -39,10 +39,16 @@ class _TooDeep(Exception):
     """An element opened past `MAX_DEPTH`."""
 
 
+#: Elements that hold characters and nothing else (see `parse()`'s `flat_text`).
+_TEXT_ELEMENTS = frozenset({"t", "delText", "instrText", "delInstrText"})
+
+
 class _RefusingBuilder(ET.TreeBuilder):
-    def __init__(self) -> None:
+    def __init__(self, flat_text: bool = False) -> None:
         super().__init__()
         self._depth = 0
+        self._flat_text = flat_text
+        self._text_at = 0  # the depth of the text element being read, 0 outside one
         self._namespaces: dict[str, list[str]] = {}
 
     def start_ns(self, prefix: str, uri: str) -> None:
@@ -51,25 +57,33 @@ class _RefusingBuilder(ET.TreeBuilder):
     def end_ns(self, prefix: str) -> None:
         self._namespaces[prefix].pop()
 
-    def start(self, tag: Any, attrs: dict[Any, Any]) -> ET.Element:
+    def start(self, tag: Any, attrs: dict[Any, Any]) -> Any:
         self._depth += 1
         if self._depth > MAX_DEPTH:
             raise _TooDeep
+        if self._text_at:
+            return None  # its characters go to the text element around it, once
+        if self._flat_text and tag.rpartition("}")[2] in _TEXT_ELEMENTS:
+            self._text_at = self._depth
         if "Requires" in attrs and tag.endswith("Choice"):
             named = (self._namespaces.get(prefix) for prefix in attrs["Requires"].split())
             attrs[REQUIRED_NAMESPACES] = tuple(uris[-1] if uris else None for uris in named)
         return super().start(tag, attrs)
 
-    def end(self, tag: Any) -> ET.Element:
+    def end(self, tag: Any) -> Any:
         self._depth -= 1
+        if self._text_at:
+            if self._depth >= self._text_at:
+                return None
+            self._text_at = 0
         return super().end(tag)
 
     def doctype(self, name: str, pubid: str | None, system: str | None) -> None:
         raise _Refused
 
 
-def _parse(raw: bytes) -> ET.Element:
-    parser = ET.XMLParser(target=_RefusingBuilder())
+def _parse(raw: bytes, flat_text: bool = False) -> ET.Element:
+    parser = ET.XMLParser(target=_RefusingBuilder(flat_text))
     parser.feed(raw)
     return parser.close()
 
@@ -78,12 +92,16 @@ def _bytes(xml: bytes | str) -> bytes:
     return xml.encode("utf-8", "replace") if isinstance(xml, str) else xml
 
 
-def parse(xml: bytes | str | None) -> ET.Element | None:
-    """The part's root element, or None when absent, empty, malformed, nested too deep or refused."""
+def parse(xml: bytes | str | None, flat_text: bool = False) -> ET.Element | None:
+    """The part's root element, or None when absent, empty, malformed, nested too deep or refused.
+
+    With `flat_text`, a text element (`w:t`, `w:instrText` ...) holding elements is reduced to
+    its text: text elements nested in each other would give the same characters again at every
+    level. For reading a document only: a part that is checked is looked at whole."""
     if xml is None or xml == b"" or xml == "" or prolog_declares_doctype(xml):
         return None
     try:
-        return _parse(_bytes(xml))
+        return _parse(_bytes(xml), flat_text)
     except (_Refused, _TooDeep, ET.ParseError, ValueError, LookupError):
         return None
 

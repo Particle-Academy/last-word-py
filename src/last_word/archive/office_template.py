@@ -95,7 +95,7 @@ _CONTENT_TYPE = re.compile(rb"\sContentType\s*=\s*([\"'])(.*?)\1", re.ASCII | re
 _FILE_ENTRY_TAG = re.compile(rb"<(?:[A-Za-z_][\w.\-]*:)?file-entry\b[^>]*>", re.ASCII)
 _ROOT_PATH = re.compile(rb"\s(?:[A-Za-z_][\w.\-]*:)?full-path\s*=\s*([\"'])/\1", re.ASCII)
 _MEDIA_TYPE = re.compile(rb"\s(?:[A-Za-z_][\w.\-]*:)?media-type\s*=\s*([\"'])(.*?)\1", re.ASCII | re.S)
-_VBA_PART = re.compile(r"(^|/)vbaProject\.bin$", re.ASCII | re.IGNORECASE)
+_VBA_PART = re.compile(r"(^|/)vbaProject\.bin\Z", re.ASCII | re.IGNORECASE)
 
 
 def _lower(value: bytes) -> bytes:

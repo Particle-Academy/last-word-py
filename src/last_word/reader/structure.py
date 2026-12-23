@@ -11,6 +11,7 @@ import re
 from typing import Any
 
 from ..helpers.php import PHP_TRIM_CHARS
+from ..helpers.php import php_int as saturated_int
 
 #: Run keys that, when equal, let two neighbouring runs become one.
 _FORMAT_KEYS = ("bold", "italic", "underline", "strike", "code", "link")
@@ -94,7 +95,7 @@ def _same_format(a: dict[str, Any], b: dict[str, Any]) -> bool:
 def php_int(value: str | None) -> int:
     """PHP `(int)` of a string: leading white space, an optional sign, digits; else 0."""
     match = re.match(r"[ \t\n\r\v\f]*([+-]?\d+)", value or "", re.ASCII)
-    return int(match.group(1)) if match else 0
+    return saturated_int(match.group(1)) if match else 0
 
 
 def clamp(value: int, low: int, high: int) -> int:

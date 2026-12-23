@@ -28,6 +28,7 @@ from typing import Any
 from ..helpers.php import (
     debug_type,
     is_list,
+    finite_number,
     is_numeric,
     is_php_int,
     is_scalar,
@@ -40,7 +41,7 @@ from ..helpers.php import (
 from ..helpers.chart import label as chart_label
 from ..writer.named_images import PREFIX
 from . import anchor as anchors
-from . import comments, revisions, run_walk, shapes
+from . import comments, nesting, revisions, run_walk, shapes
 from ._numbers import finite
 from .schema import Schema
 from .validator import _HEX6, _IMAGE_SRC, Validator, is_meta_object
@@ -77,6 +78,10 @@ class Repairer:
         if out.get("blocks") is None or not is_list(out.get("blocks")):
             out["blocks"] = []
             self._note("blocks", 'defaulted missing/invalid "blocks" to []')
+
+        out, deep = nesting.fit(out)
+        for path in deep:
+            self._note(path, "replaced blocks nested too deep to write with what they hold")
 
         # Shapes kept so far: past the cap a shape becomes its text.
         self._shapes = 0
@@ -592,7 +597,7 @@ class Repairer:
             self._note(f"{path}.level", "coerced heading level to an integer")
         clamped = max(1, min(Schema.MAX_HEADING_LEVEL, level))
         if clamped != level:
-            self._note(f"{path}.level", f"clamped heading level {level} to {clamped}")
+            self._note(f"{path}.level", f"clamped heading level {php_str(level)} to {clamped}")
         block["level"] = clamped
         block["runs"] = self._repair_runs(block, path)
         return block
@@ -738,7 +743,7 @@ class Repairer:
             return None
         for dim in ("widthPx", "heightPx"):
             value = block.get(dim)
-            if value is not None and (not is_numeric(value) or php_float(value) <= 0):
+            if value is not None and (finite_number(value) or 0) <= 0:
                 del block[dim]
                 self._note(f"{path}.{dim}", f"dropped invalid {dim}")
         if block.get("alt") is not None and not isinstance(block["alt"], str):

@@ -15,7 +15,8 @@ keeps.
 Every limit is the writer's: at most `MAX_COMMENTS` comments and `MAX_PER_RUN` open at
 once (later ones are dropped), text truncated at `MAX_TEXT` characters, and authors,
 initials and dates cleaned to what validation accepts, so what is read always validates.
-Everything dropped or truncated is reported, by count and location, never by text.
+A comment about something the model has no run for (a code block, a title, a page break)
+is dropped. Everything dropped or truncated is reported, by count and location, never by text.
 Mirrors PHP `Reader\\DocxComments`.
 """
 
@@ -27,6 +28,7 @@ from xml.etree import ElementTree as ET
 from ..archive import part_xml
 from ..archive.source_archive import SourceArchive
 from ..schema import comments as rules
+from ..schema.run_walk import map_body_runs
 
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _W14 = "{http://schemas.microsoft.com/office/word/2010/wordml}"
@@ -48,6 +50,7 @@ class DocxComments:
         # is the point of. By `id()`: the tree they are in outlives this object's use.
         self._runs: dict[int, list[int]] = {}
         self._points: dict[int, list[int]] = {}
+        self._parts: list[ET.Element] = []  # kept alive, as their `id()` is in `_runs`
         self._anchored: set[int] = set()
         # Positions dropped for overlapping too deep.
         self._dropped: set[int] = set()
@@ -152,6 +155,12 @@ class DocxComments:
         self._anchored.update(positions)
         return [f"c{position + 1}" for position in positions]
 
+    def part_of(self, part: ET.Element, whole: ET.Element) -> None:
+        """Part of a `w:r`, read as a run of its own, is in the ranges the whole one is."""
+        if id(whole) in self._runs:
+            self._runs[id(part)] = self._runs[id(whole)]
+            self._parts.append(part)
+
     def point_at(self, reference: ET.Element) -> list[str] | None:
         """The ids a `w:commentReference` is the point of: comments whose range kept no
         text (or that had no range). None for none."""
@@ -163,14 +172,67 @@ class DocxComments:
         self._anchored.update(positions)
         return [f"c{position + 1}" for position in positions] or None
 
-    def finish(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        """The model's `comments` once the body is read -- every anchored comment and the
-        replies to it, in the part's order -- and what was dropped or cut short."""
+    def _settle(self, blocks: list[Any]) -> tuple[list[Any], set[int]]:
+        """The body's blocks with every range unbroken, and the comments its runs carry. A run
+        may have been read without the ranges it is in (a bookmark's, another comment's
+        point), and one that carried a comment may not have been kept (a code block holds
+        none), so what counts is the finished model: a range covers every body run from its
+        first to its last, and a comment no run carries is dropped. Linear: at most
+        `MAX_PER_RUN` are open at once."""
+        spans: dict[int, list[int]] = {}
+        starting: dict[int, list[int]] = {}
+        ordinal = -1
+
+        def look(run: dict[str, Any], _path: str, _where: str) -> dict[str, Any]:
+            nonlocal ordinal
+            ordinal += 1
+            for name in run.get("comments", ()):
+                position = int(name[1:]) - 1
+                if position in spans:
+                    spans[position][1] = ordinal
+                else:
+                    spans[position] = [ordinal, ordinal]
+                    starting.setdefault(ordinal, []).append(position)
+            return run
+
+        map_body_runs(blocks, look)
+        anchored: set[int] = set()
+        if not spans:
+            return blocks, anchored
+        opened: set[int] = set()
+        ordinal = -1
+
+        def cover(run: dict[str, Any], _path: str, _where: str) -> dict[str, Any]:
+            nonlocal ordinal
+            ordinal += 1
+            for position in starting.get(ordinal, ()):
+                if len(opened) < rules.MAX_PER_RUN:  # one too many is dropped
+                    opened.add(position)
+                    anchored.add(position)
+            ids = [f"c{position + 1}" for position in sorted(opened)]
+            opened.difference_update([position for position in opened if spans[position][1] == ordinal])
+            if ids == run.get("comments", []):
+                return run
+            run = {key: value for key, value in run.items() if key != "comments"}
+            if ids:
+                revision = run.pop("revision", None)
+                run["comments"] = ids
+                if revision is not None:
+                    run["revision"] = revision  # always the run's last key
+            return run
+
+        return map_body_runs(blocks, cover), anchored
+
+    def finish(self, blocks: list[Any]) -> tuple[list[Any], list[dict[str, Any]], list[dict[str, Any]]]:
+        """Once the body is read: its blocks with every range unbroken, the model's `comments`
+        -- every anchored comment and the replies to it, in the part's order -- and what was
+        dropped or cut short."""
+        blocks, anchored = self._settle(blocks)
         out: list[dict[str, Any]] = []
         cut: list[int] = []
         for position, comment in enumerate(self._comments):
             root = self._root_of.get(position, position)
-            if root not in self._anchored:
+            if root not in anchored:
                 continue
             if position in self._truncated:
                 cut.append(len(out))
@@ -185,7 +247,7 @@ class DocxComments:
         if self._in_part > len(out):
             notes.append({"where": "/comments", "kind": "comment", "count": self._in_part - len(out)})
         notes.extend({"where": f"/comments/{k}/text", "kind": "comment", "count": 1} for k in cut)
-        return out, notes
+        return blocks, out, notes
 
     def _threads(self, root: ET.Element | None, by_para_id: dict[str, int]) -> None:
         """Threads and done state: a comment whose parent chain reaches a comment with no
@@ -219,26 +281,31 @@ class DocxComments:
 
 
 def _parse(xml: bytes | None) -> ET.Element | None:
-    return part_xml.parse(xml) if xml is not None else None
+    return part_xml.parse(xml, flat_text=True) if xml is not None else None
 
 
 def _body(comment: ET.Element) -> tuple[str, str | None]:
-    """A comment's text, one line per paragraph, and its last paragraph's w14:paraId."""
-    lines: list[str] = []
+    """A comment's text, one line per paragraph, and its last paragraph's w14:paraId. A
+    paragraph inside another (in a text box) is a line of its own and no part of the outer
+    one's, so text is taken once however deep the paragraphs nest."""
+    lines: list[list[str]] = []
     para_id: str | None = None
-    for p in comment.iter(_W + "p"):
-        line: list[str] = []
-        for el in p.iter():
+    stack: list[tuple[ET.Element, list[str] | None]] = [(el, None) for el in reversed(comment)]
+    while stack:
+        el, line = stack.pop()
+        if el.tag == _W + "p":
+            line = []
+            lines.append(line)
+            para_id = (el.get(_W14 + "paraId") or "").upper() or None
+        elif line is not None:
             if el.tag == _W + "t":
-                line.append("".join(el.itertext()))
+                line.append(el.text or "")
             elif el.tag == _W + "tab":
                 line.append("\t")
             elif el.tag in (_W + "br", _W + "cr"):
                 line.append("\n")
-        lines.append("".join(line))
-        found = p.get(_W14 + "paraId") or ""
-        para_id = found.upper() if found != "" else None
-    return "\n".join(lines), para_id
+        stack.extend((child, line) for child in reversed(el))
+    return "\n".join("".join(line) for line in lines), para_id
 
 
 def _targets(rels_xml: bytes | None) -> dict[str, str]:

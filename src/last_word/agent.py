@@ -26,7 +26,7 @@ from typing import Any
 
 from .archive import office_template
 from .exceptions import ArchiveRefused, SchemaException, UnsupportedFormatException
-from .helpers.php import PHP_TRIM_CHARS
+from .helpers.php import PHP_TRIM_CHARS, php_str
 from .markdown.from_markdown import FromMarkdown
 from .markdown.to_markdown import ToMarkdown
 from .ops import DocDiff, DocOpSchema, DocReducer
@@ -36,7 +36,7 @@ from .reader.doc_reader import DocReader
 from .reader.docx_reader import DocxReader
 from .reader.odt_reader import OdtReader
 from .reader.rtf_reader import RtfReader
-from .schema import comments, revisions, run_walk
+from .schema import comments, nesting, revisions, run_walk
 from .schema import shapes as shape_rules
 from .schema.repairer import Repairer
 from .schema.schema import Schema
@@ -266,15 +266,15 @@ def read(
 
     detected = _format.detect(data)
     if detected == _format.DOCX:
-        return _without_dangling_links(DocxReader(refuse_tracked_changes, preserve_tracked_changes).read(data))
+        return _settled(DocxReader(refuse_tracked_changes, preserve_tracked_changes).read(data))
     if detected == _format.ODT:
-        return _without_dangling_links(OdtReader().read(data))
+        return _settled(OdtReader().read(data))
     if detected == _format.RTF:
-        return _without_dangling_links(RtfReader().read(data))
+        return _settled(RtfReader().read(data))
     if detected == _format.DOC:
         # A compound file: DocReader reads a Word document and names anything
         # else (.xls, .ppt, .msg) itself, because only the container knows.
-        return _without_dangling_links(DocReader().read(data))
+        return _settled(DocReader().read(data))
     if detected == _format.UNKNOWN:
         raise UnsupportedFormatException(
             _format.UNKNOWN,
@@ -288,6 +288,16 @@ def read(
     )
 
 
+def _settled(doc: dict[str, Any]) -> dict[str, Any]:
+    """A read document without what only the whole of it shows to be more than the model
+    holds: blocks nested deeper than can be written (`schema.nesting`), where a quote or a
+    table is replaced by what it holds, and links to nowhere. Both are counted."""
+    doc, cut = nesting.fit(doc)
+    if cut:
+        doc = {**doc, "unrepresented": [*doc.get("unrepresented", []), {"where": "/blocks", "kind": "nested-block", "count": len(cut)}]}
+    return _without_dangling_links(doc)
+
+
 def _without_dangling_links(doc: dict[str, Any]) -> dict[str, Any]:
     """A read document without internal links to bookmarks it does not have.
 
@@ -299,23 +309,27 @@ def _without_dangling_links(doc: dict[str, Any]) -> dict[str, Any]:
     bookmark in another case is spelt as the bookmark is. PHP `withoutDanglingLinks()`.
     """
     names: dict[str, str] = {}
-    for run, _, where in run_walk.all_runs(doc):
-        if where == "body" and Schema.is_bookmark_name(run.get("bookmark")):
+
+    def name(run: dict[str, Any], path: str, where: str) -> dict[str, Any]:
+        if Schema.is_bookmark_name(run.get("bookmark")):
             names.setdefault(run["bookmark"].lower(), run["bookmark"])
+        return run
+
+    run_walk.map_body_runs(doc.get("blocks") or [], name)
     dropped: dict[str, int] = {}
 
     def resolve(run: dict[str, Any], path: str, where: str) -> dict[str, Any]:
         link = run.get("link")
         if not isinstance(link, str) or not link.startswith("#"):
             return run
-        name = names.get(run_walk.ascii_lower(link[1:]))
-        if name is not None:
-            return {**run, "link": "#" + name}
+        found = names.get(run_walk.ascii_lower(link[1:]))
+        if found is not None:
+            return {**run, "link": "#" + found}
         at = "/page" if where == "band" else "/blocks"
         dropped[at] = dropped.get(at, 0) + 1
         return {key: value for key, value in run.items() if key != "link"}
 
-    doc = run_walk.map_runs(doc, resolve)
+    doc = run_walk.map_runs(doc, resolve, once=True)
     if dropped:
         doc["unrepresented"] = [
             *doc.get("unrepresented", []),
@@ -391,7 +405,7 @@ def describe(doc: dict[str, Any]) -> str:
     JSON back to the model.
     """
     title = doc.get("title")
-    title = title if isinstance(title, str) else ("Untitled" if title is None else str(title))
+    title = title if isinstance(title, str) else ("Untitled" if title is None else php_str(title))
     raw_blocks = doc.get("blocks")
     blocks: list[Any] = raw_blocks if isinstance(raw_blocks, list) else []
 
@@ -604,7 +618,7 @@ def _block_counts(blocks: list[Any]) -> dict[str, int]:
     for block in blocks:
         block_type = block.get("type", "unknown") if isinstance(block, dict) else "unknown"
         if not isinstance(block_type, str):
-            block_type = str(block_type)
+            block_type = php_str(block_type)
         counts[block_type] = counts.get(block_type, 0) + 1
     return counts
 

@@ -267,10 +267,10 @@ class Schema:
         Never throws: an integer no float can hold and an exponent that overflows
         are both ordinary input here, and `int(float("inf"))` raises.
         """
-        if not is_numeric(value):
-            return 1
-        if isinstance(value, int):
+        if isinstance(value, int) and not isinstance(value, bool):
             number = value
+        elif not is_numeric(value):
+            return 1
         else:
             real = php_float(value)
             if math.isinf(real) or math.isnan(real):
@@ -1110,7 +1110,7 @@ class Schema:
         return {
             "style": style,
             "width": float(width) if Schema.is_finite_number(width) and width > 0 else 0.5,
-            "color": color if isinstance(color, str) and re.match(r"^#[0-9A-Fa-f]{6}$", color) else "#000000",
+            "color": color if isinstance(color, str) and re.match(r"^#[0-9A-Fa-f]{6}\Z", color) else "#000000",
             "inset": float(inset) if Schema.is_finite_number(inset) and inset >= 0 else Schema.PAGE_FRAME_INSET,
         }
 
@@ -1261,9 +1261,7 @@ class Schema:
 
         def value(key: str, default: float) -> float:
             v = m.get(key)
-            if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)):
-                return float(v)
-            return default
+            return float(v) if Schema.is_finite_number(v) else default
 
         return {
             "top": value("top", Schema.PAGE_MARGIN_DEFAULT),

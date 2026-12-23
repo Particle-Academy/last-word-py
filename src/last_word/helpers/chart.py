@@ -13,6 +13,8 @@ import math
 import re
 from typing import Any
 
+from .php import is_numeric, php_float
+
 #: The series types a document chart can draw. dark-slide adds `scatter`, which
 #: has no category axis and so no place in this workbook layout; it is a
 #: validation error here rather than a silent placeholder.
@@ -24,13 +26,13 @@ DEFAULT_PALETTE: tuple[str, ...] = ("4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9
 #: Height as a fraction of width when the block gives no heightPx.
 DEFAULT_ASPECT = 0.6
 
-_HEX_RE = re.compile(r"^#([0-9A-Fa-f]{6})$")
-_EXP_RE = re.compile(r"^(-?)(\d)(?:\.(\d+))?e([+-]?\d+)$")
-_DECIMAL_RE = re.compile(r"^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$")
+_HEX_RE = re.compile(r"^#([0-9A-Fa-f]{6})\Z")
+_EXP_RE = re.compile(r"^(-?)(\d)(?:\.(\d+))?e([+-]?\d+)\Z")
+_DECIMAL_RE = re.compile(r"^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?\Z")
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return isinstance(value, (int, float)) and is_numeric(value)
 
 
 def spec(option: Any) -> dict[str, Any] | None:
@@ -205,10 +207,10 @@ def label(value: Any) -> str | None:
         return None
     if isinstance(value, str):
         return value
-    if isinstance(value, int):
+    if isinstance(value, int) and -(2**63) <= value < 2**63:
         return str(value)
-    if isinstance(value, float):
-        return num(value)
+    if isinstance(value, (int, float)):
+        return num(php_float(value))
     return None
 
 

@@ -193,7 +193,7 @@ def from_vml(el: ET.Element) -> ShapeRead:
         weight = _length(el.get("strokeweight", ""))
         if weight is not None and weight > 0:
             rounded = _round(min(weight, shapes.MAX_OUTLINE_WIDTH))
-            if rounded != shapes.DEFAULT_OUTLINE_WIDTH:
+            if rounded > 0 and rounded != shapes.DEFAULT_OUTLINE_WIDTH:
                 outline["width"] = rounded
         if outline:
             shape["outline"] = outline

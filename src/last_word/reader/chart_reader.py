@@ -21,12 +21,13 @@ from typing import Any
 
 from ..archive import part_xml
 from ..helpers.chart import DEFAULT_PALETTE, parse_num
+from ..helpers.php import php_int
 
 NS_C = "http://schemas.openxmlformats.org/drawingml/2006/chart"
 
 _KINDS = {"barChart": "bar", "lineChart": "line", "pieChart": "pie"}
-_HEX6 = re.compile(r"^[0-9A-F]{6}$")
-_DIGITS = re.compile(r"^\d+$")
+_HEX6 = re.compile(r"^[0-9A-F]{6}\Z")
+_DIGITS = re.compile(r"^\d+\Z")
 
 
 def _local(tag: Any) -> str:
@@ -153,7 +154,7 @@ def _series(ser: ET.Element, idx: int, kind: str, stacked: bool, categories: lis
         holder = _child(d_pt, "marker") if kind == "line" else d_pt
         color = _solid_color(_child(holder, "spPr"))
         if i is not None and _DIGITS.fullmatch(i) and color is not None:
-            point_colors[int(i)] = color
+            point_colors[php_int(i)] = color
 
     data: list[Any] = []
     for i, text in enumerate(_points(ser, "val")):
@@ -179,13 +180,13 @@ def _points(ser: ET.Element, host: str) -> list[str]:
         return []
     count_node = _descendant(node, "ptCount")
     count_text = count_node.get("val", "") if count_node is not None else ""
-    count = min(int(count_text) if _DIGITS.fullmatch(count_text) else 0, 100000)
+    count = min(php_int(count_text) if _DIGITS.fullmatch(count_text) else 0, 100000)
     out = [""] * count
     for pt in _descendants(node, "pt"):
         i = pt.get("idx", "")
-        if _DIGITS.fullmatch(i) and int(i) < count:
+        if _DIGITS.fullmatch(i) and php_int(i) < count:
             v = _child(pt, "v")
-            out[int(i)] = "".join(v.itertext()) if v is not None else ""
+            out[php_int(i)] = "".join(v.itertext()) if v is not None else ""
     return out
 
 

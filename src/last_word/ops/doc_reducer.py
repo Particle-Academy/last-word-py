@@ -44,10 +44,10 @@ stays put. An `op` or `path` that is not a string skips the op, and so does a
 
 from __future__ import annotations
 
-import copy
 from typing import Any, Callable
 
 from ._php_array import (
+    copied,
     count,
     ctype_digit,
     digits_to_int,
@@ -122,13 +122,13 @@ class DocReducer:
         _require_array(doc, "doc")
         _require_array(ops, "ops")
         document, skipped = apply_all_shared_with_report(doc, values(ops))
-        return {"document": copy.deepcopy(document), "skipped": skipped}
+        return {"document": copied(document), "skipped": skipped}
 
     @staticmethod
     def apply(doc: Any, op: Any) -> Any:
         """Apply one op. Returns a new document."""
         _require_array(doc, "doc")
-        return copy.deepcopy(apply_shared(doc, op))
+        return copied(apply_shared(doc, op))
 
     @staticmethod
     def tokens(pointer: str) -> list[str] | None:

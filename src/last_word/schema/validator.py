@@ -26,22 +26,22 @@ from ..helpers.chart import SUPPORTED_TYPES as SUPPORTED_CHART_TYPES
 from ..helpers.chart import point_value
 from ..helpers.php import (
     debug_type,
+    finite_number,
     is_list,
-    is_numeric,
     is_php_int,
     php_base64_decode,
-    php_float,
     php_int,
     php_round,
     php_str,
 )
 from ..writer import named_images, template_section
-from . import comments, revisions, run_walk, shapes
+from . import comments, nesting, revisions, run_walk, shapes
+from ._numbers import finite
 from .schema import Schema
 
-_HEX6 = re.compile(r"^#[0-9A-Fa-f]{6}$")
+_HEX6 = re.compile(r"^#[0-9A-Fa-f]{6}\Z")
 _IMAGE_SRC = re.compile(r"^data:image/(png|jpe?g);base64,")
-_HEX_BAND_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+_HEX_BAND_RE = re.compile(r"^#[0-9A-Fa-f]{6}\Z")
 _BAND_IMAGE = re.compile(r"^data:image/(png|jpe?g);base64,(.*)$", re.DOTALL)
 
 
@@ -56,7 +56,9 @@ TABLE_EDGES = (*BOX_EDGES, "insideH", "insideV")
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    """A finite number. An integer past the largest float is not one: JSON gives PHP and Node
+    an infinite number for it."""
+    return finite(value) is not None
 
 
 def _check_number(
@@ -214,6 +216,9 @@ def _validate_chart(block: dict, path: str, errors: list[dict[str, str]]) -> Non
         _check_enum(axis.get("type"), f"{opt_path}.{key}.type", f"{key} type", ("category", "value"), errors)
         if axis.get("data") is not None and not isinstance(axis["data"], list):
             errors.append(_error(f"{opt_path}.{key}.data", f"{key}.data must be a list of category labels"))
+        for n, label in enumerate(axis["data"] if isinstance(axis.get("data"), list) else []):
+            if isinstance(label, (int, float)) and not isinstance(label, bool) and not _is_number(label):
+                errors.append(_error(f"{opt_path}.{key}.data[{n}]", "a category label that is a number must be a finite one"))
         if axis.get("name") is not None and not isinstance(axis["name"], str):
             errors.append(_error(f"{opt_path}.{key}.name", f"{key}.name (the axis title) must be a string"))
 
@@ -284,10 +289,8 @@ def _check_paragraph_props(block: dict, path: str, errors: list[dict[str, str]])
     _check_borders(block.get("borders"), f"{path}.borders", "borders", BOX_EDGES, errors)
 
 
-#: How deep the walks that refuse a block type follow quotes and cells. PHP borrows
-#: `Portable::MAX_DEPTH` (64) for them; this port has no Portable, so the number is
-#: carried here.
-_REFUSE_MAX_DEPTH = 64
+#: How deep the walks that refuse a block type follow quotes and cells: as deep as they may go.
+_REFUSE_MAX_DEPTH = nesting.MAX_LEVELS
 
 
 def is_meta_object(meta: Any) -> bool:
@@ -446,6 +449,19 @@ class Validator:
             # TypeError from three frames deeper.
             return [_error("", "document must be an object with a \"blocks\" list")]
 
+        # Before anything walks it: every other rule follows the blocks as deep as they go.
+        for path in nesting.too_deep(doc):
+            errors.append(
+                _error(
+                    path,
+                    "blocks nest too deep here: the quotes (2 each), tables (3) and text boxes (9) around a block "
+                    f"may add up to {nesting.MAX}",
+                    "nesting_too_deep",
+                )
+            )
+        if errors:
+            return errors
+
         if "sections" in doc:
             errors.append(_error("sections", "there is no sections key; use pageBreak.page"))
 
@@ -537,7 +553,7 @@ class Validator:
                 if band.get(slot) is not None and not isinstance(band[slot], str):
                     errors.append(_error(f"{at}.{kind}.{slot}", f"page {kind} {slot} must be text"))
             size = band.get("size")
-            if size is not None and (not is_numeric(size) or php_float(size) <= 0):
+            if size is not None and (finite_number(size) or 0) <= 0:
                 errors.append(_error(f"{at}.{kind}.size", f"page {kind} size must be a positive number of points"))
             color = band.get("color")
             if color is not None and not (isinstance(color, str) and _HEX_BAND_RE.match(color)):
@@ -951,7 +967,7 @@ class Validator:
             )
         for dim in ("widthPx", "heightPx"):
             value = block.get(dim)
-            if value is not None and (not is_numeric(value) or php_float(value) <= 0):
+            if value is not None and (finite_number(value) or 0) <= 0:
                 errors.append(
                     _error(f"{path}.{dim}", f"{dim} must be a positive number when present")
                 )
@@ -1226,4 +1242,4 @@ def _level_text(level: Any) -> str:
     """Interpolate a heading level the way PHP's string interpolation does."""
     if isinstance(level, float) and level == php_int(level):
         return str(int(level))
-    return str(level)
+    return php_str(level) if type(level) is int else str(level)
