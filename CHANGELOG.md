@@ -11,6 +11,10 @@ minor.
 
 ## [Unreleased]
 
+### Changed
+
+- Tests: the fancy-conformance pin moved from 0.64.0 to 0.69.0 (dev-only). No runtime change; nothing to do.
+
 ## [0.14.0] - 2026-12-23
 
 **What you must do: mostly for code that reads files it did not write.** `read()` now returns block types and keys it used to drop or flatten (`shape`, `toc`, `columnBreak`, `comments`, runs with `field`, headers with `blocks`), and `validate()` refuses a few documents it used to accept. Each entry marked BREAKING says what to change.
