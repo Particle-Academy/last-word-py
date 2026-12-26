@@ -13,7 +13,7 @@ minor.
 
 ### Changed
 
-- Tests: the fancy-conformance pin moved from 0.64.0 to 0.69.0 (dev-only). No runtime change; nothing to do.
+- Tests: the fancy-conformance pin moved from 0.64.0 to 0.70.0 (dev-only). No runtime change; nothing to do.
 
 ## [0.14.0] - 2026-12-23
 
