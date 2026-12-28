@@ -11,6 +11,8 @@ minor.
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-27
+
 ### Changed
 
 - Tests: the fancy-conformance pin moved from 0.71.0 to 0.72.0 (dev-only).
