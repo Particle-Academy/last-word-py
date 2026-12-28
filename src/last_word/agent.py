@@ -426,9 +426,12 @@ def describe(doc: dict[str, Any]) -> str:
     raw_blocks = doc.get("blocks")
     blocks: list[Any] = raw_blocks if isinstance(raw_blocks, list) else []
 
-    counts = _block_counts(blocks)
-    # Words a reader of the document sees: with every tracked change accepted.
-    words = _count_words({**doc, "blocks": revisions.accepted_blocks(blocks)} if revisions.present(doc) else doc)
+    # Blocks and words use the same accepted view; pending changes keep their
+    # own line below.
+    view = {**doc, "blocks": revisions.accepted_blocks(blocks)} if revisions.present(doc) else doc
+    shown = view.get("blocks") if isinstance(view.get("blocks"), list) else []
+    counts = _block_counts(shown)
+    words = _count_words(view)
 
     lines = [f"Document: {title}"]
     # A document whose page setup changes partway, as fine-print's describe() says it.
@@ -452,7 +455,7 @@ def describe(doc: dict[str, Any]) -> str:
             f"Columns: {', '.join(str(n) for n in column_counts)} (by stretch); "
             f"column breaks: {counts.get('columnBreak', 0)}; continuous breaks: {continuous}"
         )
-    lines.append(f"Blocks: {len(blocks)}")
+    lines.append(f"Blocks: {len(shown)}")
     if counts:
         lines.append("Block types: " + ", ".join(f"{n} {t}" for t, n in counts.items()))
     lines.append(f"Words: {words}")

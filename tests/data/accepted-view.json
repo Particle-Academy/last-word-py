@@ -1,0 +1,368 @@
+{
+  "summary": {
+    "title": "Changes",
+    "blocks": [
+      {
+        "type": "paragraph",
+        "runs": [
+          {
+            "text": "one "
+          }
+        ],
+        "revision": {
+          "delete": {
+            "id": "r1",
+            "author": "A"
+          }
+        }
+      },
+      {
+        "type": "paragraph",
+        "runs": [
+          {
+            "text": "two"
+          }
+        ]
+      },
+      {
+        "type": "heading",
+        "level": 1,
+        "runs": [
+          {
+            "text": "three"
+          }
+        ]
+      }
+    ]
+  },
+  "models": [
+    {
+      "name": "deletion beside live text",
+      "doc": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "before "
+              },
+              {
+                "text": "gone",
+                "bookmark": "anchor",
+                "bold": true,
+                "revision": {
+                  "delete": {
+                    "id": "r1",
+                    "author": "A"
+                  }
+                }
+              },
+              {
+                "text": " after"
+              }
+            ]
+          }
+        ]
+      },
+      "point": "anchor",
+      "accepted": [
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "before "
+            },
+            {
+              "text": "",
+              "bookmark": "anchor"
+            },
+            {
+              "text": " after"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "deletion alone",
+      "doc": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "gone",
+                "bookmark": "anchor",
+                "bold": true,
+                "revision": {
+                  "delete": {
+                    "id": "r1",
+                    "author": "A"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "point": "anchor",
+      "accepted": [
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "",
+              "bookmark": "anchor"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "deleted paragraph mark joins its bookmark",
+      "doc": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "gone",
+                "bookmark": "anchor",
+                "bold": true,
+                "revision": {
+                  "delete": {
+                    "id": "r1",
+                    "author": "A"
+                  }
+                }
+              }
+            ],
+            "revision": {
+              "delete": {
+                "id": "r2",
+                "author": "A"
+              }
+            }
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "after"
+              }
+            ]
+          }
+        ]
+      },
+      "point": "anchor",
+      "accepted": [
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "",
+              "bookmark": "anchor"
+            },
+            {
+              "text": "after"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "nested quote table list deletion",
+      "doc": {
+        "blocks": [
+          {
+            "type": "quote",
+            "blocks": [
+              {
+                "type": "table",
+                "rows": [
+                  {
+                    "cells": [
+                      {
+                        "blocks": [
+                          {
+                            "type": "list",
+                            "items": [
+                              {
+                                "runs": [
+                                  {
+                                    "text": "gone",
+                                    "bookmark": "anchor",
+                                    "bold": true,
+                                    "revision": {
+                                      "delete": {
+                                        "id": "r1",
+                                        "author": "A"
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "point": "anchor",
+      "accepted": [
+        {
+          "type": "quote",
+          "blocks": [
+            {
+              "type": "table",
+              "rows": [
+                {
+                  "cells": [
+                    {
+                      "blocks": [
+                        {
+                          "type": "list",
+                          "items": [
+                            {
+                              "runs": [
+                                {
+                                  "text": "",
+                                  "bookmark": "anchor"
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "moved source retains its point",
+      "doc": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "before "
+              },
+              {
+                "text": "gone",
+                "bookmark": "anchor",
+                "bold": true,
+                "revision": {
+                  "moveFrom": {
+                    "id": "r1",
+                    "author": "A",
+                    "name": "m1"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "gone",
+                "revision": {
+                  "moveTo": {
+                    "id": "r2",
+                    "author": "A",
+                    "name": "m1"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "point": "anchor",
+      "accepted": [
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "before "
+            },
+            {
+              "text": "",
+              "bookmark": "anchor"
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "gone"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "files": [
+    {
+      "name": "nested deletions preserve marker order",
+      "body": "<w:p><w:r><w:t>before </w:t></w:r><w:del w:id=\"11\" w:author=\"A\"><w:smartTag><w:del w:id=\"11\" w:author=\"A\"><w:bookmarkStart w:id=\"1\" w:name=\"anchor\"/><w:r><w:delText>gone</w:delText></w:r><w:bookmarkEnd w:id=\"1\"/></w:del></w:smartTag><w:r><w:delText>also gone</w:delText></w:r></w:del><w:r><w:t>after</w:t></w:r></w:p>",
+      "points": [
+        {
+          "text": "",
+          "bookmark": "anchor"
+        }
+      ]
+    },
+    {
+      "name": "hidden bookmark cannot close a user range",
+      "body": "<w:p><w:bookmarkStart w:id=\"1\" w:name=\"anchor\"/><w:r><w:t>before</w:t></w:r><w:del w:id=\"11\" w:author=\"A\"><w:bookmarkStart w:id=\"2\" w:name=\"_GoBack\"/><w:r><w:delText>gone</w:delText></w:r><w:bookmarkEnd w:id=\"2\"/></w:del><w:r><w:t>after</w:t></w:r><w:bookmarkEnd w:id=\"1\"/></w:p>",
+      "points": [
+        {
+          "text": "beforeafter",
+          "bookmark": "anchor"
+        }
+      ]
+    },
+    {
+      "name": "header bookmarks remain excluded",
+      "body": "<w:p><w:r><w:t>body</w:t></w:r></w:p><w:sectPr><w:headerReference w:type=\"default\" r:id=\"part1\"/></w:sectPr>",
+      "parts": {
+        "word/_rels/document.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"part1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/header\" Target=\"header1.xml\"/></Relationships>",
+        "word/header1.xml": "<w:hdr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:p><w:del w:id=\"11\" w:author=\"A\"><w:bookmarkStart w:id=\"1\" w:name=\"outside_body\"/><w:r><w:delText>gone</w:delText></w:r><w:bookmarkEnd w:id=\"1\"/></w:del><w:r><w:t>visible</w:t></w:r></w:p></w:hdr>"
+      },
+      "points": []
+    },
+    {
+      "name": "footnote bookmarks remain excluded",
+      "body": "<w:p><w:r><w:t>body</w:t></w:r><w:r><w:footnoteReference w:id=\"1\"/></w:r></w:p>",
+      "parts": {
+        "word/_rels/document.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"part1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes\" Target=\"footnotes.xml\"/></Relationships>",
+        "word/footnotes.xml": "<w:footnotes xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:footnote w:id=\"1\"><w:p><w:del w:id=\"11\" w:author=\"A\"><w:bookmarkStart w:id=\"1\" w:name=\"outside_body\"/><w:r><w:delText>gone</w:delText></w:r><w:bookmarkEnd w:id=\"1\"/></w:del><w:r><w:t>visible</w:t></w:r></w:p></w:footnote></w:footnotes>"
+      },
+      "points": []
+    },
+    {
+      "name": "text box bookmarks remain excluded",
+      "body": "<w:p><w:r><w:pict><v:rect xmlns:v=\"urn:schemas-microsoft-com:vml\" style=\"width:100pt;height:40pt\"><v:textbox><w:txbxContent><w:p><w:del w:id=\"11\" w:author=\"A\"><w:bookmarkStart w:id=\"1\" w:name=\"outside_body\"/><w:r><w:delText>gone</w:delText></w:r><w:bookmarkEnd w:id=\"1\"/></w:del><w:r><w:t>visible</w:t></w:r></w:p></w:txbxContent></v:textbox></v:rect></w:pict></w:r></w:p>",
+      "points": []
+    },
+    {
+      "name": "deleted run does not leak nested text box bookmarks",
+      "body": "<w:p><w:del w:id=\"11\" w:author=\"A\"><w:r><w:pict><v:rect xmlns:v=\"urn:schemas-microsoft-com:vml\" style=\"width:100pt;height:40pt\"><v:textbox><w:txbxContent><w:p><w:bookmarkStart w:id=\"2\" w:name=\"leaked\"/><w:r><w:t>gone</w:t></w:r><w:bookmarkEnd w:id=\"2\"/></w:p></w:txbxContent></v:textbox></v:rect></w:pict></w:r></w:del><w:r><w:t>visible</w:t></w:r></w:p>",
+      "points": []
+    }
+  ]
+}

@@ -13,8 +13,18 @@ minor.
 
 ### Changed
 
+- Tests: the fancy-conformance pin moved from 0.71.0 to 0.72.0 (dev-only).
+  No runtime dependency was added; nothing to do.
 - Tests: the fancy-conformance pin moved from 0.70.0 to 0.71.0 (dev-only). No runtime change; nothing to do.
 - Tests: the fancy-conformance pin moved from 0.64.0 to 0.70.0 (dev-only). No runtime change; nothing to do.
+
+### Fixed
+
+- `describe()` counts blocks and block types on the accepted text, matching its
+  word count; pending changes keep their separate line. Accepting deleted or
+  moved-away text retains its bookmark as an empty point in both the default
+  reader and revision acceptance, so internal links still have a destination.
+  Hidden and non-body bookmarks remain excluded. No consumer action is needed.
 
 ## [0.14.0] - 2026-12-23
 

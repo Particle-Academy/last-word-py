@@ -939,13 +939,15 @@ def _kept(blocks: list[Any]) -> list[Any]:
 
 
 def accept_runs(runs: list[Any]) -> list[Any]:
-    """Runs with every tracked change accepted: deleted and moved-away runs gone,
+    """Runs accepted: removed text gone, its bookmark kept as a point,
     `revision` off the rest."""
     out: list[Any] = []
     for run in runs:
         if isinstance(run, dict) and "revision" in run:
             rev = run["revision"]
             if isinstance(rev, dict) and ("delete" in rev or "moveFrom" in rev):
+                if isinstance(run.get("bookmark"), str):
+                    out.append({"text": "", "bookmark": run["bookmark"]})
                 continue
             run = {key: value for key, value in run.items() if key != "revision"}
         out.append(run)

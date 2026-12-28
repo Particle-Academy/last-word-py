@@ -2168,18 +2168,7 @@ class DocxReader:
 
                 stack.append((iter(list(node)), current_link, [], field_run))
             elif name in ("bookmarkStart", "bookmarkEnd"):
-                # Body bookmarks only, as markers `_resolve_bookmarks()` turns back into runs.
-                if self._in_band or self._in_footnote or self._in_text_box:
-                    continue
-                bookmark_id = _w_attr(node, "id") or ""
-                if name == "bookmarkEnd":
-                    # Only the end of a bookmark that was read: a hidden one's (_GoBack)
-                    # must not cut a user bookmark's range.
-                    if bookmark_id in self._bookmark_ids:
-                        out.append({_BOOKMARK: "end", "id": bookmark_id})
-                elif bookmark_id not in self._bookmark_ids and self._accept_bookmark(_w_attr(node, "name") or ""):
-                    self._bookmark_ids.add(bookmark_id)
-                    out.append({_BOOKMARK: "start", "id": bookmark_id, "name": _w_attr(node, "name") or ""})
+                out.extend(self._bookmark_marker(node))
             elif name == "hyperlink":
                 rid = _w_attr(node, "id")
                 target = self._rels.get(rid, {}).get("target") if rid is not None else None
@@ -2190,7 +2179,7 @@ class DocxReader:
             elif name in _REVISION_WRAPPERS and self._preserving():
                 stack.append((iter(list(node)), current_link, out, self._enter_revision(node)))
             elif name in ("del", "moveFrom"):
-                continue  # accepted: a deletion's text is dropped, a move's source too
+                out.extend(self._bookmarks_in(node))  # removed text's bookmarks stay as points
             elif name in _MOVE_RANGES:
                 if self._preserving():
                     self._move_range(node)
@@ -2209,6 +2198,36 @@ class DocxReader:
                 stack.append((iter(list(node)), current_link, out, None))
 
         return runs
+
+    def _bookmark_marker(self, node: ET.Element) -> list[dict[str, Any]]:
+        """A supported body bookmark marker, including only known ends."""
+        if self._in_band or self._in_footnote or self._in_text_box:
+            return []
+        bookmark_id = _w_attr(node, "id") or ""
+        if _local(node.tag) == "bookmarkEnd":
+            # A hidden bookmark's end must not close a user bookmark's range.
+            return [{_BOOKMARK: "end", "id": bookmark_id}] if bookmark_id in self._bookmark_ids else []
+        name = _w_attr(node, "name") or ""
+        if bookmark_id in self._bookmark_ids or not self._accept_bookmark(name):
+            return []
+        self._bookmark_ids.add(bookmark_id)
+        return [{_BOOKMARK: "start", "id": bookmark_id, "name": name}]
+
+    def _bookmarks_in(self, container: ET.Element) -> list[dict[str, Any]]:
+        """Markers in removed text, in order; never enter a run's drawing/text box."""
+        markers: list[dict[str, Any]] = []
+        stack = [iter(container)]
+        while stack:
+            node = next(stack[-1], None)
+            if node is None:
+                stack.pop()
+            elif _local(node.tag) == "r":
+                continue
+            elif _local(node.tag) in ("bookmarkStart", "bookmarkEnd"):
+                markers.extend(self._bookmark_marker(node))
+            else:
+                stack.append(iter(node))
+        return markers
 
     def _simple_field(self, inner: list[dict[str, Any]], token: str) -> list[dict[str, Any]]:
         """A body `w:fldSimple` as the field run its result is, with the first run's formatting
