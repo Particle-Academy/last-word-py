@@ -288,7 +288,7 @@ class Schema:
         the side to be on.)
         """
         # After Schema exists: their rules walk runs with it.
-        from . import anchor, comments, revisions, shapes
+        from . import anchor, comments, doc_styles, revisions, shapes
 
         hex_color: dict[str, Any] = {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"}
         points: dict[str, Any] = {"type": "number", "description": "Points."}
@@ -863,6 +863,7 @@ class Schema:
                         "Size in points every run inherits unless it names its own."
                     ),
                 },
+                "styles": doc_styles.json_schema(),
                 "comments": {
                     "type": "array",
                     "maxItems": comments.MAX_COMMENTS,

@@ -22,6 +22,7 @@ def test_exports_a_json_schema_for_llm_tool_registration() -> None:
         "page",
         "defaultFont",
         "defaultSize",
+        "styles",
         "comments",
     }
     assert set(schema["$defs"]) == {

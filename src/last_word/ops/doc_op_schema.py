@@ -63,7 +63,7 @@ class DocOpSchema:
                     "value": {"description": "Any JSON value; null removes the key."},
                 },
                 ["key", "value"],
-                "Set a top-level property (title, page, defaultFont, defaultSize); null removes it.",
+                "Set a top-level property (title, page, defaultFont, defaultSize, styles); null removes it.",
             ),
         ]
 

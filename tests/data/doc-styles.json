@@ -1,0 +1,2129 @@
+{
+  "about": "The sizes and spacing a document is written with, and its `styles` object. Shared by last-word (PHP, normative), last-word-js and last-word-py, byte for byte: `defaults` is what each says its defaults are; `cases` are documents with `styles`, every value they come to, the style definitions and list indents written for them, and their line of describe(); `refused` is what validation refuses and where; `template` is written onto a file with styles of its own; `unchanged` is a document without `styles`, and the sha256 of its parts as each package wrote them before `styles` existed.",
+  "defaults": {
+    "title": {
+      "size": 28,
+      "spaceBefore": 0,
+      "spaceAfter": 12,
+      "lineHeight": 1.079
+    },
+    "heading1": {
+      "size": 18,
+      "spaceBefore": 12,
+      "spaceAfter": 6,
+      "lineHeight": 1.079
+    },
+    "heading2": {
+      "size": 16,
+      "spaceBefore": 12,
+      "spaceAfter": 6,
+      "lineHeight": 1.079
+    },
+    "heading3": {
+      "size": 14,
+      "spaceBefore": 12,
+      "spaceAfter": 6,
+      "lineHeight": 1.079
+    },
+    "heading4": {
+      "size": 13,
+      "spaceBefore": 12,
+      "spaceAfter": 6,
+      "lineHeight": 1.079
+    },
+    "heading5": {
+      "size": 12,
+      "spaceBefore": 12,
+      "spaceAfter": 6,
+      "lineHeight": 1.079
+    },
+    "heading6": {
+      "size": 11,
+      "spaceBefore": 12,
+      "spaceAfter": 6,
+      "lineHeight": 1.079
+    },
+    "paragraph": {
+      "spaceBefore": 0,
+      "spaceAfter": 8,
+      "lineHeight": 1.079
+    },
+    "list": {
+      "size": 11,
+      "spaceBefore": 0,
+      "spaceAfter": 0,
+      "lineHeight": 1.079,
+      "indentLeft": 36
+    },
+    "quote": {
+      "size": 11,
+      "spaceBefore": 0,
+      "spaceAfter": 8,
+      "lineHeight": 1.079,
+      "indentLeft": 36,
+      "indentRight": 0
+    },
+    "codeBlock": {
+      "size": 10,
+      "spaceBefore": 0,
+      "spaceAfter": 0,
+      "lineHeight": 1,
+      "indentLeft": 0,
+      "indentRight": 0
+    },
+    "inlineCode": {
+      "size": 10
+    },
+    "footnote": {
+      "size": 10,
+      "spaceBefore": 0,
+      "spaceAfter": 0,
+      "lineHeight": 1
+    }
+  },
+  "limits": {
+    "size": [
+      1,
+      1638
+    ],
+    "spaceBefore": [
+      0,
+      1584
+    ],
+    "spaceAfter": [
+      0,
+      1584
+    ],
+    "lineHeight": [
+      0.06,
+      132
+    ],
+    "indentLeft": [
+      0,
+      1584
+    ],
+    "indentRight": [
+      0,
+      1584
+    ]
+  },
+  "cases": [
+    {
+      "name": "every setting",
+      "doc": {
+        "styles": {
+          "title": {
+            "size": 30,
+            "spaceBefore": 2,
+            "spaceAfter": 14,
+            "lineHeight": 1
+          },
+          "heading1": {
+            "size": 20,
+            "spaceBefore": 18,
+            "spaceAfter": 9,
+            "lineHeight": 1.2
+          },
+          "heading2": {
+            "size": 15.5
+          },
+          "heading3": {
+            "spaceBefore": 0
+          },
+          "heading4": {
+            "spaceAfter": 3
+          },
+          "heading5": {
+            "lineHeight": 1.5
+          },
+          "heading6": {
+            "size": 10
+          },
+          "paragraph": {
+            "spaceBefore": 1,
+            "spaceAfter": 6,
+            "lineHeight": 1.15
+          },
+          "list": {
+            "size": 10.5,
+            "spaceBefore": 1.5,
+            "spaceAfter": 3,
+            "lineHeight": 1.3,
+            "indentLeft": 18
+          },
+          "quote": {
+            "size": 12,
+            "spaceBefore": 4,
+            "spaceAfter": 4,
+            "lineHeight": 1.4,
+            "indentLeft": 24,
+            "indentRight": 24
+          },
+          "codeBlock": {
+            "size": 9,
+            "spaceBefore": 6,
+            "spaceAfter": 7,
+            "lineHeight": 1.1,
+            "indentLeft": 12,
+            "indentRight": 6
+          },
+          "inlineCode": {
+            "size": 9.5
+          },
+          "footnote": {
+            "size": 8,
+            "spaceBefore": 1,
+            "spaceAfter": 2,
+            "lineHeight": 1.05
+          }
+        },
+        "blocks": [
+          {
+            "type": "heading",
+            "level": 1,
+            "runs": [
+              {
+                "text": "One "
+              },
+              {
+                "text": "code",
+                "code": true
+              }
+            ]
+          },
+          {
+            "type": "heading",
+            "level": 2,
+            "spaceAfter": 1,
+            "runs": [
+              {
+                "text": "own size",
+                "size": 30
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "Body "
+              },
+              {
+                "text": "code",
+                "code": true
+              },
+              {
+                "text": "",
+                "footnote": {
+                  "blocks": [
+                    {
+                      "type": "paragraph",
+                      "runs": [
+                        {
+                          "text": "x"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "lineHeight": 2,
+            "runs": [
+              {
+                "text": "x"
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "items": [
+              {
+                "runs": [
+                  {
+                    "text": "x"
+                  }
+                ],
+                "children": [
+                  {
+                    "runs": [
+                      {
+                        "text": "x"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "runs": [
+                  {
+                    "text": "x"
+                  }
+                ],
+                "spaceAfter": 5
+              }
+            ]
+          },
+          {
+            "type": "quote",
+            "blocks": [
+              {
+                "type": "paragraph",
+                "runs": [
+                  {
+                    "text": "x"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "code",
+            "text": "a\nb"
+          }
+        ]
+      },
+      "effective": {
+        "title": {
+          "size": 30,
+          "spaceBefore": 2,
+          "spaceAfter": 14,
+          "lineHeight": 1
+        },
+        "heading1": {
+          "size": 20,
+          "spaceBefore": 18,
+          "spaceAfter": 9,
+          "lineHeight": 1.2
+        },
+        "heading2": {
+          "size": 15.5,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading3": {
+          "size": 14,
+          "spaceBefore": 0,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading4": {
+          "size": 13,
+          "spaceBefore": 12,
+          "spaceAfter": 3,
+          "lineHeight": 1.079
+        },
+        "heading5": {
+          "size": 12,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.5
+        },
+        "heading6": {
+          "size": 10,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "paragraph": {
+          "spaceBefore": 1,
+          "spaceAfter": 6,
+          "lineHeight": 1.15
+        },
+        "list": {
+          "size": 10.5,
+          "spaceBefore": 1.5,
+          "spaceAfter": 3,
+          "lineHeight": 1.3,
+          "indentLeft": 18
+        },
+        "quote": {
+          "size": 12,
+          "spaceBefore": 4,
+          "spaceAfter": 4,
+          "lineHeight": 1.4,
+          "indentLeft": 24,
+          "indentRight": 24
+        },
+        "codeBlock": {
+          "size": 9,
+          "spaceBefore": 6,
+          "spaceAfter": 7,
+          "lineHeight": 1.1,
+          "indentLeft": 12,
+          "indentRight": 6
+        },
+        "inlineCode": {
+          "size": 9.5
+        },
+        "footnote": {
+          "size": 8,
+          "spaceBefore": 1,
+          "spaceAfter": 2,
+          "lineHeight": 1.05
+        }
+      },
+      "definitions": {
+        "Normal": "<w:pPr><w:spacing w:before=\"20\" w:after=\"120\" w:line=\"276\" w:lineRule=\"auto\"/></w:pPr>",
+        "Title": "<w:pPr><w:spacing w:before=\"40\" w:after=\"280\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"60\"/><w:szCs w:val=\"60\"/></w:rPr>",
+        "Heading1": "<w:pPr><w:keepNext/><w:spacing w:before=\"360\" w:after=\"180\" w:line=\"288\" w:lineRule=\"auto\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"40\"/><w:szCs w:val=\"40\"/></w:rPr>",
+        "Heading2": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\" w:line=\"259\" w:lineRule=\"auto\"/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"31\"/><w:szCs w:val=\"31\"/></w:rPr>",
+        "Heading3": "<w:pPr><w:keepNext/><w:spacing w:before=\"0\" w:after=\"120\" w:line=\"259\" w:lineRule=\"auto\"/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"28\"/><w:szCs w:val=\"28\"/></w:rPr>",
+        "Heading4": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"60\" w:line=\"259\" w:lineRule=\"auto\"/><w:outlineLvl w:val=\"3\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"26\"/><w:szCs w:val=\"26\"/></w:rPr>",
+        "Heading5": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\" w:line=\"360\" w:lineRule=\"auto\"/><w:outlineLvl w:val=\"4\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"24\"/><w:szCs w:val=\"24\"/></w:rPr>",
+        "Heading6": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\" w:line=\"259\" w:lineRule=\"auto\"/><w:outlineLvl w:val=\"5\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"20\"/><w:szCs w:val=\"20\"/></w:rPr>",
+        "Quote": "<w:pPr><w:spacing w:before=\"80\" w:after=\"80\" w:line=\"336\" w:lineRule=\"auto\"/><w:ind w:left=\"480\" w:right=\"480\"/></w:pPr><w:rPr><w:i/><w:color w:val=\"595959\"/><w:sz w:val=\"24\"/><w:szCs w:val=\"24\"/></w:rPr>",
+        "CodeBlock": "<w:pPr><w:spacing w:before=\"120\" w:after=\"140\" w:line=\"264\" w:lineRule=\"auto\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F2F2F2\"/><w:ind w:left=\"240\" w:right=\"120\"/><w:contextualSpacing/></w:pPr><w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" w:cs=\"Consolas\"/><w:sz w:val=\"18\"/><w:szCs w:val=\"18\"/></w:rPr>",
+        "ListParagraph": "<w:pPr><w:spacing w:before=\"30\" w:after=\"60\" w:line=\"312\" w:lineRule=\"auto\"/></w:pPr><w:rPr><w:sz w:val=\"21\"/><w:szCs w:val=\"21\"/></w:rPr>",
+        "InlineCode": "<w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" w:cs=\"Consolas\"/><w:sz w:val=\"19\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F2F2F2\"/></w:rPr>",
+        "Hyperlink": "<w:rPr><w:color w:val=\"0563C1\"/><w:u w:val=\"single\"/></w:rPr>",
+        "FootnoteText": "<w:pPr><w:spacing w:after=\"40\" w:line=\"252\" w:lineRule=\"auto\"/></w:pPr><w:rPr><w:sz w:val=\"16\"/><w:szCs w:val=\"16\"/></w:rPr>",
+        "FootnoteReference": "<w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr>"
+      },
+      "listIndents": [
+        "<w:ind w:left=\"360\" w:hanging=\"360\"/>",
+        "<w:ind w:left=\"720\" w:hanging=\"360\"/>",
+        "<w:ind w:left=\"1080\" w:hanging=\"360\"/>",
+        "<w:ind w:left=\"1440\" w:hanging=\"360\"/>",
+        "<w:ind w:left=\"1800\" w:hanging=\"360\"/>",
+        "<w:ind w:left=\"2160\" w:hanging=\"360\"/>"
+      ],
+      "describe": "Styles: title (size 30, spaceBefore 2, spaceAfter 14, lineHeight 1), heading1 (size 20, spaceBefore 18, spaceAfter 9, lineHeight 1.2), heading2 (size 15.5), heading3 (spaceBefore 0), heading4 (spaceAfter 3), heading5 (lineHeight 1.5), heading6 (size 10), paragraph (spaceBefore 1, spaceAfter 6, lineHeight 1.15), list (size 10.5, spaceBefore 1.5, spaceAfter 3, lineHeight 1.3, indentLeft 18), quote (size 12, spaceBefore 4, spaceAfter 4, lineHeight 1.4, indentLeft 24, indentRight 24), codeBlock (size 9, spaceBefore 6, spaceAfter 7, lineHeight 1.1, indentLeft 12, indentRight 6), inlineCode (size 9.5), footnote (size 8, spaceBefore 1, spaceAfter 2, lineHeight 1.05)"
+    },
+    {
+      "name": "the paragraph alone: quotes and lists follow it, headings do not",
+      "doc": {
+        "styles": {
+          "paragraph": {
+            "spaceBefore": 3,
+            "spaceAfter": 4,
+            "lineHeight": 1.5
+          }
+        },
+        "blocks": [
+          {
+            "type": "heading",
+            "level": 1,
+            "runs": [
+              {
+                "text": "One "
+              },
+              {
+                "text": "code",
+                "code": true
+              }
+            ]
+          },
+          {
+            "type": "heading",
+            "level": 2,
+            "spaceAfter": 1,
+            "runs": [
+              {
+                "text": "own size",
+                "size": 30
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "Body "
+              },
+              {
+                "text": "code",
+                "code": true
+              },
+              {
+                "text": "",
+                "footnote": {
+                  "blocks": [
+                    {
+                      "type": "paragraph",
+                      "runs": [
+                        {
+                          "text": "x"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "lineHeight": 2,
+            "runs": [
+              {
+                "text": "x"
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "items": [
+              {
+                "runs": [
+                  {
+                    "text": "x"
+                  }
+                ],
+                "children": [
+                  {
+                    "runs": [
+                      {
+                        "text": "x"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "runs": [
+                  {
+                    "text": "x"
+                  }
+                ],
+                "spaceAfter": 5
+              }
+            ]
+          },
+          {
+            "type": "quote",
+            "blocks": [
+              {
+                "type": "paragraph",
+                "runs": [
+                  {
+                    "text": "x"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "code",
+            "text": "a\nb"
+          }
+        ]
+      },
+      "effective": {
+        "title": {
+          "size": 28,
+          "spaceBefore": 0,
+          "spaceAfter": 12,
+          "lineHeight": 1.079
+        },
+        "heading1": {
+          "size": 18,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading2": {
+          "size": 16,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading3": {
+          "size": 14,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading4": {
+          "size": 13,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading5": {
+          "size": 12,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading6": {
+          "size": 11,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "paragraph": {
+          "spaceBefore": 3,
+          "spaceAfter": 4,
+          "lineHeight": 1.5
+        },
+        "list": {
+          "size": 11,
+          "spaceBefore": 0,
+          "spaceAfter": 0,
+          "lineHeight": 1.5,
+          "indentLeft": 36
+        },
+        "quote": {
+          "size": 11,
+          "spaceBefore": 3,
+          "spaceAfter": 4,
+          "lineHeight": 1.5,
+          "indentLeft": 36,
+          "indentRight": 0
+        },
+        "codeBlock": {
+          "size": 10,
+          "spaceBefore": 0,
+          "spaceAfter": 0,
+          "lineHeight": 1,
+          "indentLeft": 0,
+          "indentRight": 0
+        },
+        "inlineCode": {
+          "size": 10
+        },
+        "footnote": {
+          "size": 10,
+          "spaceBefore": 0,
+          "spaceAfter": 0,
+          "lineHeight": 1
+        }
+      },
+      "definitions": {
+        "Normal": "<w:pPr><w:spacing w:before=\"60\" w:after=\"80\" w:line=\"360\" w:lineRule=\"auto\"/></w:pPr>",
+        "Title": "<w:pPr><w:spacing w:before=\"0\" w:after=\"240\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"56\"/><w:szCs w:val=\"56\"/></w:rPr>",
+        "Heading1": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\" w:line=\"259\" w:lineRule=\"auto\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"36\"/><w:szCs w:val=\"36\"/></w:rPr>",
+        "Heading2": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\" w:line=\"259\" w:lineRule=\"auto\"/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"32\"/><w:szCs w:val=\"32\"/></w:rPr>",
+        "Heading3": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\" w:line=\"259\" w:lineRule=\"auto\"/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"28\"/><w:szCs w:val=\"28\"/></w:rPr>",
+        "Heading4": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\" w:line=\"259\" w:lineRule=\"auto\"/><w:outlineLvl w:val=\"3\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"26\"/><w:szCs w:val=\"26\"/></w:rPr>",
+        "Heading5": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\" w:line=\"259\" w:lineRule=\"auto\"/><w:outlineLvl w:val=\"4\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"24\"/><w:szCs w:val=\"24\"/></w:rPr>",
+        "Heading6": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\" w:line=\"259\" w:lineRule=\"auto\"/><w:outlineLvl w:val=\"5\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"22\"/><w:szCs w:val=\"22\"/></w:rPr>",
+        "Quote": "<w:pPr><w:ind w:left=\"720\"/></w:pPr><w:rPr><w:i/><w:color w:val=\"595959\"/></w:rPr>",
+        "CodeBlock": "<w:pPr><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F2F2F2\"/></w:pPr><w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" w:cs=\"Consolas\"/><w:sz w:val=\"20\"/><w:szCs w:val=\"20\"/></w:rPr>",
+        "ListParagraph": "<w:pPr><w:contextualSpacing/></w:pPr>",
+        "InlineCode": "<w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" w:cs=\"Consolas\"/><w:sz w:val=\"20\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F2F2F2\"/></w:rPr>",
+        "Hyperlink": "<w:rPr><w:color w:val=\"0563C1\"/><w:u w:val=\"single\"/></w:rPr>",
+        "FootnoteText": "<w:pPr><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:rPr><w:sz w:val=\"20\"/><w:szCs w:val=\"20\"/></w:rPr>",
+        "FootnoteReference": "<w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr>"
+      },
+      "listIndents": [
+        "<w:ind w:left=\"720\" w:hanging=\"360\"/>",
+        "<w:ind w:left=\"1440\" w:hanging=\"360\"/>",
+        "<w:ind w:left=\"2160\" w:hanging=\"360\"/>",
+        "<w:ind w:left=\"2880\" w:hanging=\"360\"/>",
+        "<w:ind w:left=\"3600\" w:hanging=\"360\"/>",
+        "<w:ind w:left=\"4320\" w:hanging=\"360\"/>"
+      ],
+      "describe": "Styles: paragraph (spaceBefore 3, spaceAfter 4, lineHeight 1.5)"
+    },
+    {
+      "name": "the old look of last-word-js",
+      "doc": {
+        "styles": {
+          "heading1": {
+            "size": 20
+          },
+          "list": {
+            "spaceAfter": 8
+          },
+          "inlineCode": {
+            "size": 11
+          }
+        },
+        "blocks": [
+          {
+            "type": "heading",
+            "level": 1,
+            "runs": [
+              {
+                "text": "One "
+              },
+              {
+                "text": "code",
+                "code": true
+              }
+            ]
+          },
+          {
+            "type": "heading",
+            "level": 2,
+            "spaceAfter": 1,
+            "runs": [
+              {
+                "text": "own size",
+                "size": 30
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "Body "
+              },
+              {
+                "text": "code",
+                "code": true
+              },
+              {
+                "text": "",
+                "footnote": {
+                  "blocks": [
+                    {
+                      "type": "paragraph",
+                      "runs": [
+                        {
+                          "text": "x"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "lineHeight": 2,
+            "runs": [
+              {
+                "text": "x"
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "items": [
+              {
+                "runs": [
+                  {
+                    "text": "x"
+                  }
+                ],
+                "children": [
+                  {
+                    "runs": [
+                      {
+                        "text": "x"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "runs": [
+                  {
+                    "text": "x"
+                  }
+                ],
+                "spaceAfter": 5
+              }
+            ]
+          },
+          {
+            "type": "quote",
+            "blocks": [
+              {
+                "type": "paragraph",
+                "runs": [
+                  {
+                    "text": "x"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "code",
+            "text": "a\nb"
+          }
+        ]
+      },
+      "effective": {
+        "title": {
+          "size": 28,
+          "spaceBefore": 0,
+          "spaceAfter": 12,
+          "lineHeight": 1.079
+        },
+        "heading1": {
+          "size": 20,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading2": {
+          "size": 16,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading3": {
+          "size": 14,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading4": {
+          "size": 13,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading5": {
+          "size": 12,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading6": {
+          "size": 11,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "paragraph": {
+          "spaceBefore": 0,
+          "spaceAfter": 8,
+          "lineHeight": 1.079
+        },
+        "list": {
+          "size": 11,
+          "spaceBefore": 0,
+          "spaceAfter": 8,
+          "lineHeight": 1.079,
+          "indentLeft": 36
+        },
+        "quote": {
+          "size": 11,
+          "spaceBefore": 0,
+          "spaceAfter": 8,
+          "lineHeight": 1.079,
+          "indentLeft": 36,
+          "indentRight": 0
+        },
+        "codeBlock": {
+          "size": 10,
+          "spaceBefore": 0,
+          "spaceAfter": 0,
+          "lineHeight": 1,
+          "indentLeft": 0,
+          "indentRight": 0
+        },
+        "inlineCode": {
+          "size": 11
+        },
+        "footnote": {
+          "size": 10,
+          "spaceBefore": 0,
+          "spaceAfter": 0,
+          "lineHeight": 1
+        }
+      },
+      "definitions": {
+        "Normal": "",
+        "Title": "<w:pPr><w:spacing w:after=\"240\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"56\"/><w:szCs w:val=\"56\"/></w:rPr>",
+        "Heading1": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"40\"/><w:szCs w:val=\"40\"/></w:rPr>",
+        "Heading2": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"32\"/><w:szCs w:val=\"32\"/></w:rPr>",
+        "Heading3": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"28\"/><w:szCs w:val=\"28\"/></w:rPr>",
+        "Heading4": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"3\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"26\"/><w:szCs w:val=\"26\"/></w:rPr>",
+        "Heading5": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"4\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"24\"/><w:szCs w:val=\"24\"/></w:rPr>",
+        "Heading6": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"5\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"22\"/><w:szCs w:val=\"22\"/></w:rPr>",
+        "Quote": "<w:pPr><w:ind w:left=\"720\"/></w:pPr><w:rPr><w:i/><w:color w:val=\"595959\"/></w:rPr>",
+        "CodeBlock": "<w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F2F2F2\"/></w:pPr><w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" w:cs=\"Consolas\"/><w:sz w:val=\"20\"/><w:szCs w:val=\"20\"/></w:rPr>",
+        "ListParagraph": "",
+        "InlineCode": "<w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" w:cs=\"Consolas\"/><w:sz w:val=\"22\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F2F2F2\"/></w:rPr>",
+        "Hyperlink": "<w:rPr><w:color w:val=\"0563C1\"/><w:u w:val=\"single\"/></w:rPr>",
+        "FootnoteText": "<w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:rPr><w:sz w:val=\"20\"/><w:szCs w:val=\"20\"/></w:rPr>",
+        "FootnoteReference": "<w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr>"
+      },
+      "listIndents": [
+        "<w:ind w:left=\"720\" w:hanging=\"360\"/>",
+        "<w:ind w:left=\"1440\" w:hanging=\"360\"/>",
+        "<w:ind w:left=\"2160\" w:hanging=\"360\"/>",
+        "<w:ind w:left=\"2880\" w:hanging=\"360\"/>",
+        "<w:ind w:left=\"3600\" w:hanging=\"360\"/>",
+        "<w:ind w:left=\"4320\" w:hanging=\"360\"/>"
+      ],
+      "describe": "Styles: heading1 (size 20), list (spaceAfter 8), inlineCode (size 11)"
+    },
+    {
+      "name": "a document with another default size",
+      "doc": {
+        "defaultSize": 14,
+        "styles": {
+          "quote": {
+            "size": 11
+          },
+          "list": {
+            "indentLeft": 6
+          }
+        },
+        "blocks": [
+          {
+            "type": "heading",
+            "level": 1,
+            "runs": [
+              {
+                "text": "One "
+              },
+              {
+                "text": "code",
+                "code": true
+              }
+            ]
+          },
+          {
+            "type": "heading",
+            "level": 2,
+            "spaceAfter": 1,
+            "runs": [
+              {
+                "text": "own size",
+                "size": 30
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "Body "
+              },
+              {
+                "text": "code",
+                "code": true
+              },
+              {
+                "text": "",
+                "footnote": {
+                  "blocks": [
+                    {
+                      "type": "paragraph",
+                      "runs": [
+                        {
+                          "text": "x"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "lineHeight": 2,
+            "runs": [
+              {
+                "text": "x"
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "items": [
+              {
+                "runs": [
+                  {
+                    "text": "x"
+                  }
+                ],
+                "children": [
+                  {
+                    "runs": [
+                      {
+                        "text": "x"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "runs": [
+                  {
+                    "text": "x"
+                  }
+                ],
+                "spaceAfter": 5
+              }
+            ]
+          },
+          {
+            "type": "quote",
+            "blocks": [
+              {
+                "type": "paragraph",
+                "runs": [
+                  {
+                    "text": "x"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "code",
+            "text": "a\nb"
+          }
+        ]
+      },
+      "effective": {
+        "title": {
+          "size": 28,
+          "spaceBefore": 0,
+          "spaceAfter": 12,
+          "lineHeight": 1.079
+        },
+        "heading1": {
+          "size": 18,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading2": {
+          "size": 16,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading3": {
+          "size": 14,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading4": {
+          "size": 13,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading5": {
+          "size": 12,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading6": {
+          "size": 11,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "paragraph": {
+          "spaceBefore": 0,
+          "spaceAfter": 8,
+          "lineHeight": 1.079
+        },
+        "list": {
+          "size": 14,
+          "spaceBefore": 0,
+          "spaceAfter": 0,
+          "lineHeight": 1.079,
+          "indentLeft": 6
+        },
+        "quote": {
+          "size": 11,
+          "spaceBefore": 0,
+          "spaceAfter": 8,
+          "lineHeight": 1.079,
+          "indentLeft": 36,
+          "indentRight": 0
+        },
+        "codeBlock": {
+          "size": 10,
+          "spaceBefore": 0,
+          "spaceAfter": 0,
+          "lineHeight": 1,
+          "indentLeft": 0,
+          "indentRight": 0
+        },
+        "inlineCode": {
+          "size": 10
+        },
+        "footnote": {
+          "size": 10,
+          "spaceBefore": 0,
+          "spaceAfter": 0,
+          "lineHeight": 1
+        }
+      },
+      "definitions": {
+        "Normal": "",
+        "Title": "<w:pPr><w:spacing w:after=\"240\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"56\"/><w:szCs w:val=\"56\"/></w:rPr>",
+        "Heading1": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"36\"/><w:szCs w:val=\"36\"/></w:rPr>",
+        "Heading2": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"32\"/><w:szCs w:val=\"32\"/></w:rPr>",
+        "Heading3": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"28\"/><w:szCs w:val=\"28\"/></w:rPr>",
+        "Heading4": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"3\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"26\"/><w:szCs w:val=\"26\"/></w:rPr>",
+        "Heading5": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"4\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"24\"/><w:szCs w:val=\"24\"/></w:rPr>",
+        "Heading6": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"5\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"22\"/><w:szCs w:val=\"22\"/></w:rPr>",
+        "Quote": "<w:pPr><w:ind w:left=\"720\"/></w:pPr><w:rPr><w:i/><w:color w:val=\"595959\"/><w:sz w:val=\"22\"/><w:szCs w:val=\"22\"/></w:rPr>",
+        "CodeBlock": "<w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F2F2F2\"/></w:pPr><w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" w:cs=\"Consolas\"/><w:sz w:val=\"20\"/><w:szCs w:val=\"20\"/></w:rPr>",
+        "ListParagraph": "<w:pPr><w:contextualSpacing/></w:pPr>",
+        "InlineCode": "<w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" w:cs=\"Consolas\"/><w:sz w:val=\"20\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F2F2F2\"/></w:rPr>",
+        "Hyperlink": "<w:rPr><w:color w:val=\"0563C1\"/><w:u w:val=\"single\"/></w:rPr>",
+        "FootnoteText": "<w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:rPr><w:sz w:val=\"20\"/><w:szCs w:val=\"20\"/></w:rPr>",
+        "FootnoteReference": "<w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr>"
+      },
+      "listIndents": [
+        "<w:ind w:left=\"120\" w:hanging=\"120\"/>",
+        "<w:ind w:left=\"240\" w:hanging=\"120\"/>",
+        "<w:ind w:left=\"360\" w:hanging=\"120\"/>",
+        "<w:ind w:left=\"480\" w:hanging=\"120\"/>",
+        "<w:ind w:left=\"600\" w:hanging=\"120\"/>",
+        "<w:ind w:left=\"720\" w:hanging=\"120\"/>"
+      ],
+      "describe": "Styles: list (indentLeft 6), quote (size 11)"
+    },
+    {
+      "name": "settings for text the document does not have",
+      "doc": {
+        "styles": {
+          "heading6": {
+            "size": 9
+          },
+          "footnote": {
+            "size": 8
+          },
+          "codeBlock": {
+            "spaceAfter": 4
+          }
+        },
+        "blocks": [
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "x"
+              }
+            ]
+          }
+        ]
+      },
+      "effective": {
+        "title": {
+          "size": 28,
+          "spaceBefore": 0,
+          "spaceAfter": 12,
+          "lineHeight": 1.079
+        },
+        "heading1": {
+          "size": 18,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading2": {
+          "size": 16,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading3": {
+          "size": 14,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading4": {
+          "size": 13,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading5": {
+          "size": 12,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "heading6": {
+          "size": 9,
+          "spaceBefore": 12,
+          "spaceAfter": 6,
+          "lineHeight": 1.079
+        },
+        "paragraph": {
+          "spaceBefore": 0,
+          "spaceAfter": 8,
+          "lineHeight": 1.079
+        },
+        "list": {
+          "size": 11,
+          "spaceBefore": 0,
+          "spaceAfter": 0,
+          "lineHeight": 1.079,
+          "indentLeft": 36
+        },
+        "quote": {
+          "size": 11,
+          "spaceBefore": 0,
+          "spaceAfter": 8,
+          "lineHeight": 1.079,
+          "indentLeft": 36,
+          "indentRight": 0
+        },
+        "codeBlock": {
+          "size": 10,
+          "spaceBefore": 0,
+          "spaceAfter": 4,
+          "lineHeight": 1,
+          "indentLeft": 0,
+          "indentRight": 0
+        },
+        "inlineCode": {
+          "size": 10
+        },
+        "footnote": {
+          "size": 8,
+          "spaceBefore": 0,
+          "spaceAfter": 0,
+          "lineHeight": 1
+        }
+      },
+      "definitions": {
+        "Normal": "",
+        "Title": "<w:pPr><w:spacing w:after=\"240\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"56\"/><w:szCs w:val=\"56\"/></w:rPr>",
+        "Heading1": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"36\"/><w:szCs w:val=\"36\"/></w:rPr>",
+        "Heading2": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"32\"/><w:szCs w:val=\"32\"/></w:rPr>",
+        "Heading3": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"28\"/><w:szCs w:val=\"28\"/></w:rPr>",
+        "Heading4": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"3\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"26\"/><w:szCs w:val=\"26\"/></w:rPr>",
+        "Heading5": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"4\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"24\"/><w:szCs w:val=\"24\"/></w:rPr>",
+        "Heading6": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"5\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"18\"/><w:szCs w:val=\"18\"/></w:rPr>",
+        "Quote": "<w:pPr><w:ind w:left=\"720\"/></w:pPr><w:rPr><w:i/><w:color w:val=\"595959\"/></w:rPr>",
+        "CodeBlock": "<w:pPr><w:spacing w:after=\"80\" w:line=\"240\" w:lineRule=\"auto\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F2F2F2\"/><w:contextualSpacing/></w:pPr><w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" w:cs=\"Consolas\"/><w:sz w:val=\"20\"/><w:szCs w:val=\"20\"/></w:rPr>",
+        "ListParagraph": "<w:pPr><w:contextualSpacing/></w:pPr>",
+        "InlineCode": "<w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" w:cs=\"Consolas\"/><w:sz w:val=\"20\"/><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F2F2F2\"/></w:rPr>",
+        "Hyperlink": "<w:rPr><w:color w:val=\"0563C1\"/><w:u w:val=\"single\"/></w:rPr>",
+        "FootnoteText": "<w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:rPr><w:sz w:val=\"16\"/><w:szCs w:val=\"16\"/></w:rPr>",
+        "FootnoteReference": "<w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr>"
+      },
+      "listIndents": [
+        "<w:ind w:left=\"720\" w:hanging=\"360\"/>",
+        "<w:ind w:left=\"1440\" w:hanging=\"360\"/>",
+        "<w:ind w:left=\"2160\" w:hanging=\"360\"/>",
+        "<w:ind w:left=\"2880\" w:hanging=\"360\"/>",
+        "<w:ind w:left=\"3600\" w:hanging=\"360\"/>",
+        "<w:ind w:left=\"4320\" w:hanging=\"360\"/>"
+      ],
+      "describe": "Styles: heading6 (size 9), codeBlock (spaceAfter 4), footnote (size 8)"
+    }
+  ],
+  "refused": [
+    {
+      "styles": {
+        "size": 1
+      },
+      "at": [
+        [
+          "size"
+        ]
+      ]
+    },
+    {
+      "styles": {
+        "Heading1": {
+          "size": 12
+        }
+      },
+      "at": [
+        [
+          "Heading1"
+        ]
+      ]
+    },
+    {
+      "styles": {
+        "heading1": 20
+      },
+      "at": [
+        [
+          "heading1"
+        ]
+      ]
+    },
+    {
+      "styles": {
+        "heading1": null
+      },
+      "at": [
+        [
+          "heading1"
+        ]
+      ]
+    },
+    {
+      "styles": {
+        "heading1": {
+          "size": null
+        }
+      },
+      "at": [
+        [
+          "heading1",
+          "size"
+        ]
+      ]
+    },
+    {
+      "styles": {
+        "heading1": {
+          "size": "20"
+        }
+      },
+      "at": [
+        [
+          "heading1",
+          "size"
+        ]
+      ]
+    },
+    {
+      "styles": {
+        "heading1": {
+          "size": true
+        }
+      },
+      "at": [
+        [
+          "heading1",
+          "size"
+        ]
+      ]
+    },
+    {
+      "styles": {
+        "heading1": {
+          "size": 0
+        }
+      },
+      "at": [
+        [
+          "heading1",
+          "size"
+        ]
+      ]
+    },
+    {
+      "styles": {
+        "heading1": {
+          "size": 1638.5,
+          "spaceAfter": -1,
+          "spaceBefore": 1585,
+          "lineHeight": 0.05
+        }
+      },
+      "at": [
+        [
+          "heading1",
+          "size"
+        ],
+        [
+          "heading1",
+          "spaceAfter"
+        ],
+        [
+          "heading1",
+          "spaceBefore"
+        ],
+        [
+          "heading1",
+          "lineHeight"
+        ]
+      ]
+    },
+    {
+      "styles": {
+        "heading1": {
+          "indentLeft": 10,
+          "color": "#FF0000"
+        }
+      },
+      "at": [
+        [
+          "heading1",
+          "indentLeft"
+        ],
+        [
+          "heading1",
+          "color"
+        ]
+      ]
+    },
+    {
+      "styles": {
+        "paragraph": {
+          "size": 12
+        }
+      },
+      "at": [
+        [
+          "paragraph",
+          "size"
+        ]
+      ]
+    },
+    {
+      "styles": {
+        "inlineCode": {
+          "spaceAfter": 1
+        }
+      },
+      "at": [
+        [
+          "inlineCode",
+          "spaceAfter"
+        ]
+      ]
+    },
+    {
+      "styles": {
+        "list": {
+          "indentRight": 1,
+          "indentLeft": -1
+        }
+      },
+      "at": [
+        [
+          "list",
+          "indentRight"
+        ],
+        [
+          "list",
+          "indentLeft"
+        ]
+      ]
+    },
+    {
+      "styles": {
+        "quote": {
+          "lineHeight": 133
+        },
+        "codeBlock": {
+          "size": 9
+        }
+      },
+      "at": [
+        [
+          "quote",
+          "lineHeight"
+        ]
+      ]
+    },
+    {
+      "styles": [
+        1,
+        2
+      ],
+      "at": [
+        []
+      ]
+    },
+    {
+      "styles": "big",
+      "at": [
+        []
+      ]
+    }
+  ],
+  "template": {
+    "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Georgia\" w:hAnsi=\"Georgia\"/><w:sz w:val=\"24\"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:pPr><w:spacing w:after=\"40\"/></w:pPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:rPr><w:color w:val=\"AA0000\"/><w:sz w:val=\"60\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"ListParagraph\"><w:name w:val=\"List Paragraph\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"CodeBlock\"><w:name w:val=\"Code Block\"/></w:style><w:style w:type=\"character\" w:styleId=\"InlineCode\"><w:name w:val=\"Inline Code\"/></w:style>",
+    "body": "<w:p/>",
+    "cases": [
+      {
+        "name": "nothing set",
+        "doc": {
+          "blocks": [
+            {
+              "type": "heading",
+              "level": 1,
+              "runs": [
+                {
+                  "text": "One "
+                },
+                {
+                  "text": "code",
+                  "code": true
+                }
+              ]
+            },
+            {
+              "type": "heading",
+              "level": 2,
+              "spaceAfter": 1,
+              "runs": [
+                {
+                  "text": "own size",
+                  "size": 30
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "runs": [
+                {
+                  "text": "Body "
+                },
+                {
+                  "text": "code",
+                  "code": true
+                },
+                {
+                  "text": "",
+                  "footnote": {
+                    "blocks": [
+                      {
+                        "type": "paragraph",
+                        "runs": [
+                          {
+                            "text": "x"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "lineHeight": 2,
+              "runs": [
+                {
+                  "text": "x"
+                }
+              ]
+            },
+            {
+              "type": "list",
+              "items": [
+                {
+                  "runs": [
+                    {
+                      "text": "x"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "runs": [
+                        {
+                          "text": "x"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "runs": [
+                    {
+                      "text": "x"
+                    }
+                  ],
+                  "spaceAfter": 5
+                }
+              ]
+            },
+            {
+              "type": "quote",
+              "blocks": [
+                {
+                  "type": "paragraph",
+                  "runs": [
+                    {
+                      "text": "x"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "code",
+              "text": "a\nb"
+            }
+          ]
+        },
+        "body": "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t xml:space=\"preserve\">One </w:t></w:r><w:r><w:rPr><w:rStyle w:val=\"InlineCode\"/><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" w:cs=\"Consolas\"/></w:rPr><w:t xml:space=\"preserve\">code</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading2\"/><w:spacing w:after=\"20\"/></w:pPr><w:r><w:rPr><w:sz w:val=\"60\"/><w:szCs w:val=\"60\"/></w:rPr><w:t xml:space=\"preserve\">own size</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">Body </w:t></w:r><w:r><w:rPr><w:rStyle w:val=\"InlineCode\"/><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" w:cs=\"Consolas\"/></w:rPr><w:t xml:space=\"preserve\">code</w:t></w:r><w:r><w:rPr><w:rStyle w:val=\"FootnoteReference\"/></w:rPr><w:footnoteReference w:id=\"1\"/></w:r></w:p><w:p><w:pPr><w:spacing w:line=\"480\" w:lineRule=\"auto\"/></w:pPr><w:r><w:t xml:space=\"preserve\">x</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t xml:space=\"preserve\">x</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"1\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t xml:space=\"preserve\">x</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr><w:spacing w:after=\"100\"/><w:contextualSpacing w:val=\"0\"/></w:pPr><w:r><w:t xml:space=\"preserve\">x</w:t></w:r></w:p><w:sdt><w:sdtPr><w:alias w:val=\"Quote\"/><w:tag w:val=\"lastword:quote\"/></w:sdtPr><w:sdtContent><w:p><w:pPr><w:pStyle w:val=\"Quote\"/></w:pPr><w:r><w:t xml:space=\"preserve\">x</w:t></w:r></w:p></w:sdtContent></w:sdt><w:sdt><w:sdtPr><w:alias w:val=\"Code\"/><w:tag w:val=\"lastword:code\"/></w:sdtPr><w:sdtContent><w:p><w:pPr><w:pStyle w:val=\"CodeBlock\"/></w:pPr><w:r><w:t xml:space=\"preserve\">a</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"CodeBlock\"/></w:pPr><w:r><w:t xml:space=\"preserve\">b</w:t></w:r></w:p></w:sdtContent></w:sdt>",
+        "definitions": {
+          "Normal": "<w:pPr><w:spacing w:after=\"40\"/></w:pPr>",
+          "Heading1": "<w:rPr><w:color w:val=\"AA0000\"/><w:sz w:val=\"60\"/></w:rPr>",
+          "ListParagraph": "",
+          "CodeBlock": "",
+          "InlineCode": "",
+          "Title": "<w:pPr><w:spacing w:after=\"240\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"56\"/><w:szCs w:val=\"56\"/></w:rPr>",
+          "Heading2": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"32\"/><w:szCs w:val=\"32\"/></w:rPr>",
+          "Heading3": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"28\"/><w:szCs w:val=\"28\"/></w:rPr>",
+          "Heading4": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"3\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"26\"/><w:szCs w:val=\"26\"/></w:rPr>",
+          "Heading5": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"4\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"24\"/><w:szCs w:val=\"24\"/></w:rPr>",
+          "Heading6": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"5\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"22\"/><w:szCs w:val=\"22\"/></w:rPr>",
+          "Quote": "<w:pPr><w:ind w:left=\"720\"/></w:pPr><w:rPr><w:i/><w:color w:val=\"595959\"/></w:rPr>",
+          "Hyperlink": "<w:rPr><w:color w:val=\"0563C1\"/><w:u w:val=\"single\"/></w:rPr>",
+          "FootnoteText": "<w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:rPr><w:sz w:val=\"20\"/><w:szCs w:val=\"20\"/></w:rPr>",
+          "FootnoteReference": "<w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr>"
+        }
+      },
+      {
+        "name": "everything set",
+        "doc": {
+          "styles": {
+            "title": {
+              "size": 30,
+              "spaceBefore": 2,
+              "spaceAfter": 14,
+              "lineHeight": 1
+            },
+            "heading1": {
+              "size": 20,
+              "spaceBefore": 18,
+              "spaceAfter": 9,
+              "lineHeight": 1.2
+            },
+            "heading2": {
+              "size": 15.5
+            },
+            "heading3": {
+              "spaceBefore": 0
+            },
+            "heading4": {
+              "spaceAfter": 3
+            },
+            "heading5": {
+              "lineHeight": 1.5
+            },
+            "heading6": {
+              "size": 10
+            },
+            "paragraph": {
+              "spaceBefore": 1,
+              "spaceAfter": 6,
+              "lineHeight": 1.15
+            },
+            "list": {
+              "size": 10.5,
+              "spaceBefore": 1.5,
+              "spaceAfter": 3,
+              "lineHeight": 1.3,
+              "indentLeft": 18
+            },
+            "quote": {
+              "size": 12,
+              "spaceBefore": 4,
+              "spaceAfter": 4,
+              "lineHeight": 1.4,
+              "indentLeft": 24,
+              "indentRight": 24
+            },
+            "codeBlock": {
+              "size": 9,
+              "spaceBefore": 6,
+              "spaceAfter": 7,
+              "lineHeight": 1.1,
+              "indentLeft": 12,
+              "indentRight": 6
+            },
+            "inlineCode": {
+              "size": 9.5
+            },
+            "footnote": {
+              "size": 8,
+              "spaceBefore": 1,
+              "spaceAfter": 2,
+              "lineHeight": 1.05
+            }
+          },
+          "blocks": [
+            {
+              "type": "heading",
+              "level": 1,
+              "runs": [
+                {
+                  "text": "One "
+                },
+                {
+                  "text": "code",
+                  "code": true
+                }
+              ]
+            },
+            {
+              "type": "heading",
+              "level": 2,
+              "spaceAfter": 1,
+              "runs": [
+                {
+                  "text": "own size",
+                  "size": 30
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "runs": [
+                {
+                  "text": "Body "
+                },
+                {
+                  "text": "code",
+                  "code": true
+                },
+                {
+                  "text": "",
+                  "footnote": {
+                    "blocks": [
+                      {
+                        "type": "paragraph",
+                        "runs": [
+                          {
+                            "text": "x"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "lineHeight": 2,
+              "runs": [
+                {
+                  "text": "x"
+                }
+              ]
+            },
+            {
+              "type": "list",
+              "items": [
+                {
+                  "runs": [
+                    {
+                      "text": "x"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "runs": [
+                        {
+                          "text": "x"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "runs": [
+                    {
+                      "text": "x"
+                    }
+                  ],
+                  "spaceAfter": 5
+                }
+              ]
+            },
+            {
+              "type": "quote",
+              "blocks": [
+                {
+                  "type": "paragraph",
+                  "runs": [
+                    {
+                      "text": "x"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "code",
+              "text": "a\nb"
+            }
+          ]
+        },
+        "body": "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/><w:spacing w:before=\"360\" w:after=\"180\" w:line=\"288\" w:lineRule=\"auto\"/></w:pPr><w:r><w:rPr><w:sz w:val=\"40\"/><w:szCs w:val=\"40\"/></w:rPr><w:t xml:space=\"preserve\">One </w:t></w:r><w:r><w:rPr><w:rStyle w:val=\"InlineCode\"/><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" w:cs=\"Consolas\"/><w:sz w:val=\"19\"/><w:szCs w:val=\"19\"/></w:rPr><w:t xml:space=\"preserve\">code</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading2\"/><w:spacing w:after=\"20\"/></w:pPr><w:r><w:rPr><w:sz w:val=\"60\"/><w:szCs w:val=\"60\"/></w:rPr><w:t xml:space=\"preserve\">own size</w:t></w:r></w:p><w:p><w:pPr><w:spacing w:before=\"20\" w:after=\"120\" w:line=\"276\" w:lineRule=\"auto\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Body </w:t></w:r><w:r><w:rPr><w:rStyle w:val=\"InlineCode\"/><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" w:cs=\"Consolas\"/><w:sz w:val=\"19\"/><w:szCs w:val=\"19\"/></w:rPr><w:t xml:space=\"preserve\">code</w:t></w:r><w:r><w:rPr><w:rStyle w:val=\"FootnoteReference\"/></w:rPr><w:footnoteReference w:id=\"1\"/></w:r></w:p><w:p><w:pPr><w:spacing w:before=\"20\" w:after=\"120\" w:line=\"480\" w:lineRule=\"auto\"/></w:pPr><w:r><w:t xml:space=\"preserve\">x</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr><w:spacing w:before=\"30\" w:after=\"60\" w:line=\"312\" w:lineRule=\"auto\"/><w:contextualSpacing w:val=\"0\"/></w:pPr><w:r><w:rPr><w:sz w:val=\"21\"/><w:szCs w:val=\"21\"/></w:rPr><w:t xml:space=\"preserve\">x</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"1\"/><w:numId w:val=\"1\"/></w:numPr><w:spacing w:before=\"30\" w:after=\"60\" w:line=\"312\" w:lineRule=\"auto\"/><w:contextualSpacing w:val=\"0\"/></w:pPr><w:r><w:rPr><w:sz w:val=\"21\"/><w:szCs w:val=\"21\"/></w:rPr><w:t xml:space=\"preserve\">x</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr><w:spacing w:before=\"30\" w:after=\"100\" w:line=\"312\" w:lineRule=\"auto\"/><w:contextualSpacing w:val=\"0\"/></w:pPr><w:r><w:rPr><w:sz w:val=\"21\"/><w:szCs w:val=\"21\"/></w:rPr><w:t xml:space=\"preserve\">x</w:t></w:r></w:p><w:sdt><w:sdtPr><w:alias w:val=\"Quote\"/><w:tag w:val=\"lastword:quote\"/></w:sdtPr><w:sdtContent><w:p><w:pPr><w:pStyle w:val=\"Quote\"/></w:pPr><w:r><w:t xml:space=\"preserve\">x</w:t></w:r></w:p></w:sdtContent></w:sdt><w:sdt><w:sdtPr><w:alias w:val=\"Code\"/><w:tag w:val=\"lastword:code\"/></w:sdtPr><w:sdtContent><w:p><w:pPr><w:pStyle w:val=\"CodeBlock\"/><w:spacing w:before=\"120\" w:after=\"140\" w:line=\"264\" w:lineRule=\"auto\"/><w:ind w:left=\"240\" w:right=\"120\"/><w:contextualSpacing/></w:pPr><w:r><w:rPr><w:sz w:val=\"18\"/><w:szCs w:val=\"18\"/></w:rPr><w:t xml:space=\"preserve\">a</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"CodeBlock\"/><w:spacing w:before=\"120\" w:after=\"140\" w:line=\"264\" w:lineRule=\"auto\"/><w:ind w:left=\"240\" w:right=\"120\"/><w:contextualSpacing/></w:pPr><w:r><w:rPr><w:sz w:val=\"18\"/><w:szCs w:val=\"18\"/></w:rPr><w:t xml:space=\"preserve\">b</w:t></w:r></w:p></w:sdtContent></w:sdt>",
+        "definitions": {
+          "Normal": "<w:pPr><w:spacing w:after=\"40\"/></w:pPr>",
+          "Heading1": "<w:rPr><w:color w:val=\"AA0000\"/><w:sz w:val=\"60\"/></w:rPr>",
+          "ListParagraph": "",
+          "CodeBlock": "",
+          "InlineCode": "",
+          "Title": "<w:pPr><w:spacing w:before=\"40\" w:after=\"280\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"60\"/><w:szCs w:val=\"60\"/></w:rPr>",
+          "Heading2": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"31\"/><w:szCs w:val=\"31\"/></w:rPr>",
+          "Heading3": "<w:pPr><w:keepNext/><w:spacing w:before=\"0\" w:after=\"120\"/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"28\"/><w:szCs w:val=\"28\"/></w:rPr>",
+          "Heading4": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"60\"/><w:outlineLvl w:val=\"3\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"26\"/><w:szCs w:val=\"26\"/></w:rPr>",
+          "Heading5": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\" w:line=\"360\" w:lineRule=\"auto\"/><w:outlineLvl w:val=\"4\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"24\"/><w:szCs w:val=\"24\"/></w:rPr>",
+          "Heading6": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"5\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"20\"/><w:szCs w:val=\"20\"/></w:rPr>",
+          "Quote": "<w:pPr><w:spacing w:before=\"80\" w:after=\"80\" w:line=\"336\" w:lineRule=\"auto\"/><w:ind w:left=\"480\" w:right=\"480\"/></w:pPr><w:rPr><w:i/><w:color w:val=\"595959\"/><w:sz w:val=\"24\"/><w:szCs w:val=\"24\"/></w:rPr>",
+          "Hyperlink": "<w:rPr><w:color w:val=\"0563C1\"/><w:u w:val=\"single\"/></w:rPr>",
+          "FootnoteText": "<w:pPr><w:spacing w:before=\"20\" w:after=\"40\" w:line=\"252\" w:lineRule=\"auto\"/></w:pPr><w:rPr><w:sz w:val=\"16\"/><w:szCs w:val=\"16\"/></w:rPr>",
+          "FootnoteReference": "<w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr>"
+        }
+      },
+      {
+        "name": "a list that touches, and a smaller heading",
+        "doc": {
+          "styles": {
+            "heading1": {
+              "size": 20
+            },
+            "list": {
+              "size": 9,
+              "spaceAfter": 0
+            }
+          },
+          "blocks": [
+            {
+              "type": "heading",
+              "level": 1,
+              "runs": [
+                {
+                  "text": "One "
+                },
+                {
+                  "text": "code",
+                  "code": true
+                }
+              ]
+            },
+            {
+              "type": "heading",
+              "level": 2,
+              "spaceAfter": 1,
+              "runs": [
+                {
+                  "text": "own size",
+                  "size": 30
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "runs": [
+                {
+                  "text": "Body "
+                },
+                {
+                  "text": "code",
+                  "code": true
+                },
+                {
+                  "text": "",
+                  "footnote": {
+                    "blocks": [
+                      {
+                        "type": "paragraph",
+                        "runs": [
+                          {
+                            "text": "x"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "lineHeight": 2,
+              "runs": [
+                {
+                  "text": "x"
+                }
+              ]
+            },
+            {
+              "type": "list",
+              "items": [
+                {
+                  "runs": [
+                    {
+                      "text": "x"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "runs": [
+                        {
+                          "text": "x"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "runs": [
+                    {
+                      "text": "x"
+                    }
+                  ],
+                  "spaceAfter": 5
+                }
+              ]
+            },
+            {
+              "type": "quote",
+              "blocks": [
+                {
+                  "type": "paragraph",
+                  "runs": [
+                    {
+                      "text": "x"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "code",
+              "text": "a\nb"
+            }
+          ]
+        },
+        "body": "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:rPr><w:sz w:val=\"40\"/><w:szCs w:val=\"40\"/></w:rPr><w:t xml:space=\"preserve\">One </w:t></w:r><w:r><w:rPr><w:rStyle w:val=\"InlineCode\"/><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" w:cs=\"Consolas\"/></w:rPr><w:t xml:space=\"preserve\">code</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading2\"/><w:spacing w:after=\"20\"/></w:pPr><w:r><w:rPr><w:sz w:val=\"60\"/><w:szCs w:val=\"60\"/></w:rPr><w:t xml:space=\"preserve\">own size</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">Body </w:t></w:r><w:r><w:rPr><w:rStyle w:val=\"InlineCode\"/><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" w:cs=\"Consolas\"/></w:rPr><w:t xml:space=\"preserve\">code</w:t></w:r><w:r><w:rPr><w:rStyle w:val=\"FootnoteReference\"/></w:rPr><w:footnoteReference w:id=\"1\"/></w:r></w:p><w:p><w:pPr><w:spacing w:line=\"480\" w:lineRule=\"auto\"/></w:pPr><w:r><w:t xml:space=\"preserve\">x</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:rPr><w:sz w:val=\"18\"/><w:szCs w:val=\"18\"/></w:rPr><w:t xml:space=\"preserve\">x</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"1\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:rPr><w:sz w:val=\"18\"/><w:szCs w:val=\"18\"/></w:rPr><w:t xml:space=\"preserve\">x</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr><w:spacing w:after=\"100\"/><w:contextualSpacing w:val=\"0\"/></w:pPr><w:r><w:rPr><w:sz w:val=\"18\"/><w:szCs w:val=\"18\"/></w:rPr><w:t xml:space=\"preserve\">x</w:t></w:r></w:p><w:sdt><w:sdtPr><w:alias w:val=\"Quote\"/><w:tag w:val=\"lastword:quote\"/></w:sdtPr><w:sdtContent><w:p><w:pPr><w:pStyle w:val=\"Quote\"/></w:pPr><w:r><w:t xml:space=\"preserve\">x</w:t></w:r></w:p></w:sdtContent></w:sdt><w:sdt><w:sdtPr><w:alias w:val=\"Code\"/><w:tag w:val=\"lastword:code\"/></w:sdtPr><w:sdtContent><w:p><w:pPr><w:pStyle w:val=\"CodeBlock\"/></w:pPr><w:r><w:t xml:space=\"preserve\">a</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"CodeBlock\"/></w:pPr><w:r><w:t xml:space=\"preserve\">b</w:t></w:r></w:p></w:sdtContent></w:sdt>",
+        "definitions": {
+          "Normal": "<w:pPr><w:spacing w:after=\"40\"/></w:pPr>",
+          "Heading1": "<w:rPr><w:color w:val=\"AA0000\"/><w:sz w:val=\"60\"/></w:rPr>",
+          "ListParagraph": "",
+          "CodeBlock": "",
+          "InlineCode": "",
+          "Title": "<w:pPr><w:spacing w:after=\"240\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"56\"/><w:szCs w:val=\"56\"/></w:rPr>",
+          "Heading2": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"32\"/><w:szCs w:val=\"32\"/></w:rPr>",
+          "Heading3": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"2\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"28\"/><w:szCs w:val=\"28\"/></w:rPr>",
+          "Heading4": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"3\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"26\"/><w:szCs w:val=\"26\"/></w:rPr>",
+          "Heading5": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"4\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"24\"/><w:szCs w:val=\"24\"/></w:rPr>",
+          "Heading6": "<w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"5\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"22\"/><w:szCs w:val=\"22\"/></w:rPr>",
+          "Quote": "<w:pPr><w:ind w:left=\"720\"/></w:pPr><w:rPr><w:i/><w:color w:val=\"595959\"/></w:rPr>",
+          "Hyperlink": "<w:rPr><w:color w:val=\"0563C1\"/><w:u w:val=\"single\"/></w:rPr>",
+          "FootnoteText": "<w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:rPr><w:sz w:val=\"20\"/><w:szCs w:val=\"20\"/></w:rPr>",
+          "FootnoteReference": "<w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr>"
+        }
+      }
+    ]
+  },
+  "unchanged": {
+    "doc": {
+      "title": "A plan",
+      "defaultFont": "Georgia",
+      "defaultSize": 12,
+      "page": {
+        "header": {
+          "left": "Plan",
+          "right": "{page}"
+        },
+        "footer": {
+          "blocks": [
+            {
+              "type": "paragraph",
+              "runs": [
+                {
+                  "text": "Foot"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "blocks": [
+        {
+          "type": "toc"
+        },
+        {
+          "type": "heading",
+          "level": 1,
+          "runs": [
+            {
+              "text": "One "
+            },
+            {
+              "text": "code",
+              "code": true
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "level": 2,
+          "runs": [
+            {
+              "text": "Two"
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "level": 6,
+          "spaceBefore": 3,
+          "runs": [
+            {
+              "text": "Six"
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "Body with "
+            },
+            {
+              "text": "code",
+              "code": true
+            },
+            {
+              "text": ", a "
+            },
+            {
+              "text": "link",
+              "link": "https://example.com/"
+            },
+            {
+              "text": " and a note"
+            },
+            {
+              "text": "",
+              "footnote": {
+                "blocks": [
+                  {
+                    "type": "paragraph",
+                    "runs": [
+                      {
+                        "text": "A note."
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "type": "list",
+          "items": [
+            {
+              "runs": [
+                {
+                  "text": "a"
+                }
+              ],
+              "children": [
+                {
+                  "runs": [
+                    {
+                      "text": "b"
+                    }
+                  ],
+                  "spaceAfter": 4
+                }
+              ]
+            },
+            {
+              "runs": [
+                {
+                  "text": "c"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "list",
+          "ordered": true,
+          "items": [
+            {
+              "runs": [
+                {
+                  "text": "first"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "quote",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "runs": [
+                {
+                  "text": "Quoted"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "code",
+          "language": "js",
+          "text": "let a = 1;"
+        },
+        {
+          "type": "table",
+          "rows": [
+            {
+              "header": true,
+              "cells": [
+                {
+                  "blocks": [
+                    {
+                      "type": "paragraph",
+                      "runs": [
+                        {
+                          "text": "H"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "cells": [
+                {
+                  "blocks": [
+                    {
+                      "type": "paragraph",
+                      "runs": [
+                        {
+                          "text": "x"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "hr"
+        }
+      ]
+    },
+    "parts": {
+      "php": {
+        "word/document.xml": "afb629084fd74bb2a30b50a4728b58425ff2d67ecb07453f83ad94bac1c2dd53",
+        "word/styles.xml": "4f05cf79586f06f0ba5c92f0757c6f5f648e9a49b23f0d7f2fa8aae8fbc5b8d7",
+        "word/numbering.xml": "542981d6eb6c45ff89799f391cf6a7bbdd1676ff28059c585aea2095cf09246e",
+        "word/footnotes.xml": "afecc0216d8208dcaefd5ba90ce539e59e6e53eb0d0582f7560568ae6e6123b8"
+      },
+      "js": {
+        "word/document.xml": "74842d79133b48dd05cffd37a08ac5c8d77fc68bc1749719e9ddf8f8c1cec2c8",
+        "word/styles.xml": "46c6986cee411e1393dd3d62ac0a73a6c6b1eed4ebd995dd4570b55b6bbc8c9b",
+        "word/numbering.xml": "18499e4d7bac7fb16476c8d4d3c3c6ca4cefd135aa90986b2c76e04ead5fd840",
+        "word/footnotes.xml": "afecc0216d8208dcaefd5ba90ce539e59e6e53eb0d0582f7560568ae6e6123b8"
+      },
+      "python": {
+        "word/document.xml": "afb629084fd74bb2a30b50a4728b58425ff2d67ecb07453f83ad94bac1c2dd53",
+        "word/styles.xml": "4f05cf79586f06f0ba5c92f0757c6f5f648e9a49b23f0d7f2fa8aae8fbc5b8d7",
+        "word/numbering.xml": "542981d6eb6c45ff89799f391cf6a7bbdd1676ff28059c585aea2095cf09246e",
+        "word/footnotes.xml": "afecc0216d8208dcaefd5ba90ce539e59e6e53eb0d0582f7560568ae6e6123b8"
+      }
+    }
+  }
+}

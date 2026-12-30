@@ -36,7 +36,7 @@ from .reader.doc_reader import DocReader
 from .reader.docx_reader import MAX_REPEATED, DocxReader
 from .reader.odt_reader import OdtReader
 from .reader.rtf_reader import RtfReader
-from .schema import comments, nesting, revisions, run_walk
+from .schema import comments, doc_styles, nesting, revisions, run_walk
 from .schema import shapes as shape_rules
 from .schema.repairer import Repairer
 from .schema.schema import Schema
@@ -416,6 +416,17 @@ def from_bytes(
     )
 
 
+def styles(doc: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+    """Every size and spacing a document is written with, by kind of text: its own `styles` over
+    the defaults, and without a document the defaults.
+
+    In points; `lineHeight` is a multiple. The answer has the shape of `styles`, so an app can
+    show it, change a value and set it on the document; set unchanged, it changes nothing. The
+    size of body text is the document's `defaultSize`.
+    """
+    return doc_styles.effective(doc or {})
+
+
 def describe(doc: dict[str, Any]) -> str:
     """Plain-text summary of a document -- title, block counts by type, word
     count.
@@ -457,6 +468,9 @@ def describe(doc: dict[str, Any]) -> str:
             f"Columns: {', '.join(str(n) for n in column_counts)} (by stretch); "
             f"column breaks: {counts.get('columnBreak', 0)}; continuous breaks: {continuous}"
         )
+    styled = doc_styles.describe(doc)
+    if styled is not None:
+        lines.append(styled)
     lines.append(f"Blocks: {len(shown)}")
     if counts:
         lines.append("Block types: " + ", ".join(f"{n} {t}" for t, n in counts.items()))

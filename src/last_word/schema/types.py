@@ -259,6 +259,8 @@ class Doc(TypedDict, total=False):
 
     title: str
     meta: Meta
+    #: The document's own sizes and spacing, by kind of text; see `last_word.styles()`.
+    styles: dict[str, dict[str, float]]
     blocks: list[Block]
     comments: list[Comment]
     unrepresented: list[UnrepresentedNote]

@@ -95,6 +95,12 @@ genre, lead with what the reader must know or decide, and analyse rather than re
   Use them for sources, bases and caveats that would clutter the sentence. Not in a header
   or footer, and never one inside another.
   `defaultFont` (a clean sans such as "Calibri" or the brand body font), `defaultSize` 11.
+- Sizes and spacing for the whole document: `styles:{heading1:{size:20, spaceAfter:8},
+  paragraph:{spaceAfter:6, lineHeight:1.15}, list:{spaceAfter:3}, quote:{indentLeft:24}}`. Set the
+  look here once and leave it off the blocks; a block or run that says otherwise wins. Keys:
+  `title`, `heading1` to `heading6`, `paragraph`, `list`, `quote`, `codeBlock`, `inlineCode`,
+  `footnote`. Body text takes its size from `defaultSize`. `Agent::styles($doc)` gives every
+  value in force, in the same shape, and without a document the defaults.
 - The brief's explicit form wins: if it asks for a "short list", write a list, not a
   table; if it asks for two pages, write two pages.
 - Headings: `{type:"heading", level:1, runs:[{text:"Summary", color:"#1F3A5F"}], spaceBefore:18, spaceAfter:6, keepNext:true}`.

@@ -248,7 +248,9 @@ def test_the_loader_enforces_the_repositorys_own_invariants(tmp_path) -> None:
 # doc-model/shared rows this port is KNOWN to fail, with why. A ratchet both
 # ways: a new failure fails, and a row listed here that starts passing fails
 # too, so the list cannot rot into a permanent excuse.
-DOC_MODEL_KNOWN_GAPS: dict[str, str] = {}
+DOC_MODEL_KNOWN_GAPS: dict[str, str] = {
+    "0001-document": "last-word has `styles`, which the suite lists from the release that ships it",
+}
 
 
 def _lw_schema_def(schema: dict, name: str) -> dict:

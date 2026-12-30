@@ -77,7 +77,7 @@ from ..helpers.php import (
     php_trim,
     php_truthy,
 )
-from ..schema import revisions, run_walk, shapes
+from ..schema import doc_styles, revisions, run_walk, shapes
 from ..schema.schema import Schema
 from . import chart_part, comments_part, shape_xml, template_section
 from .docx_template import DocxTemplate
@@ -93,6 +93,21 @@ NS_A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 NS_PIC = "http://schemas.openxmlformats.org/drawingml/2006/picture"
 
 NS_C = "http://schemas.openxmlformats.org/drawingml/2006/chart"
+
+#: How far a list's number or bullet hangs out from its text, in twips.
+LIST_HANGING = 360
+
+#: The furthest Word indents, in twips.
+MAX_INDENT = 31680
+
+#: The style each entry of `styles` stands for.
+_STYLE_IDS = {
+    "title": "Title", **{f"heading{n}": f"Heading{n}" for n in range(1, 7)}, "paragraph": "Normal", "list": "ListParagraph",
+    "quote": "Quote", "codeBlock": "CodeBlock", "inlineCode": "InlineCode", "footnote": "FootnoteText",
+}
+
+#: The attributes of a `w:spacing`, by the property each holds.
+_SPACING = {"spaceBefore": "before", "spaceAfter": "after", "lineHeight": "line"}
 
 #: EMU per pixel at 96dpi.
 EMU_PER_PX = 9525
@@ -764,6 +779,7 @@ class DocxWriter:
         self._band_rels = {}
         self._comments = comments_part.CommentsPart(doc)
         self._start_revisions(doc)
+        self._use_styles(doc)
         self._bookmark_id = 0
         self._bookmark_names = {}
         for run, _, where in run_walk.all_runs(doc):
@@ -1576,6 +1592,7 @@ class DocxWriter:
     def _render_heading(self, block: dict[str, Any]) -> str:
         raw = _nn(block.get("level"), 1)
         level = max(1, min(6, php_int(raw) if is_numeric(raw) else 1))
+        block = self._styled_over(block, f"heading{level}")
         # A heading is a paragraph and takes the same properties. Without that,
         # a section label that needed spacing or alignment had to be a bold
         # paragraph impersonating a heading -- and so appeared in no navigation
@@ -1627,6 +1644,7 @@ class DocxWriter:
         return "".join(xml)
 
     def _render_paragraph(self, block: dict[str, Any], style_override: str | None = None) -> str:
+        block = self._styled_over(block, {"Quote": "quote", "FootnoteText": "footnote"}.get(style_override or "", "paragraph"))
         return (
             "<w:p>"
             + self._p_pr_xml(block, style_override)
@@ -1651,6 +1669,7 @@ class DocxWriter:
         for item in _iter_list(items):
             if not isinstance(item, dict):
                 continue
+            item = self._styled_over(item, "list")
             xml.append(
                 "<w:p><w:pPr>"
                 + _p_pr_inner(item, "ListParagraph", f'<w:numPr><w:ilvl w:val="{lvl}"/><w:numId w:val="{num_id}"/></w:numPr>')
@@ -1800,14 +1819,20 @@ class DocxWriter:
             else SDT_TAG_CODE
         )
 
+        # Onto a template with a code style of its own, `styles` are said here.
+        asked = self._over_template("codeBlock")
+        r_pr = "<w:rPr>" + self._r_pr_inner({"size": asked["size"]}) + "</w:rPr>" if "size" in asked else ""
+        apart = asked.get("spaceBefore", 0) > 0 or asked.get("spaceAfter", 0) > 0
+        p_pr = _p_pr_inner(asked, "CodeBlock") + ("<w:contextualSpacing/>" if apart else "")
+
         body: list[str] = []
         for line in lines:
             run = (
                 ""
                 if line == ""
-                else '<w:r><w:t xml:space="preserve">' + xml_text(line) + "</w:t></w:r>"
+                else f"<w:r>{r_pr}" + '<w:t xml:space="preserve">' + xml_text(line) + "</w:t></w:r>"
             )
-            body.append(f'<w:p><w:pPr><w:pStyle w:val="CodeBlock"/></w:pPr>{run}</w:p>')
+            body.append(f"<w:p><w:pPr>{p_pr}</w:pPr>{run}</w:p>")
 
         return (
             '<w:sdt><w:sdtPr><w:alias w:val="Code"/><w:tag w:val="'
@@ -2351,6 +2376,7 @@ class DocxWriter:
         never surfaced. Holds the footnote style too. PHP `ownStyles()`."""
         writer = DocxWriter()
         writer._footnotes = [[]]
+        writer._use_styles(defaults)
         return writer._build_styles(defaults)
 
     def _build_styles(self, doc: dict[str, Any]) -> bytes:
@@ -2367,7 +2393,8 @@ class DocxWriter:
 
         raw_font = doc.get("defaultFont")
         font = xml_attr(raw_font) if isinstance(raw_font, str) and raw_font != "" else "Calibri"
-        size = _half_points(doc.get("defaultSize")) or 22
+        size = self._default_half_points
+        after, line = (doc_styles.units(prop, doc_styles.DEFAULTS["paragraph"][prop]) for prop in ("spaceAfter", "lineHeight"))
         return (
             xml_declaration()
             + f'<w:styles xmlns:w="{NS_W}">'
@@ -2377,40 +2404,125 @@ class DocxWriter:
             + f'<w:sz w:val="{size}"/><w:szCs w:val="{size}"/>'
             + "</w:rPr></w:rPrDefault>"
             + "<w:pPrDefault><w:pPr>"
-            + '<w:spacing w:after="160" w:line="259" w:lineRule="auto"/>'
+            + f'<w:spacing w:after="{after}" w:line="{line}" w:lineRule="auto"/>'
             + "</w:pPr></w:pPrDefault>"
             + "</w:docDefaults>"
             + "".join(definitions.values())
             + "</w:styles>"
         ).encode("utf-8")
 
+    def _use_styles(self, doc: dict[str, Any]) -> None:
+        # Every size and space this document is written with, what of those its `styles` say,
+        # and its default size in half-points.
+        self._styles = doc_styles.effective(doc)
+        self._given = doc_styles.given(doc)
+        self._default_half_points = _half_points(doc.get("defaultSize")) or doc_styles.units("size", doc_styles.DEFAULT_SIZE)
+
+    def _onto_styles(self) -> bool:
+        """Whether a template's own styles are written."""
+        return self._template is not None and self._template.has_styles()
+
+    def _units(self, style: str, prop: str) -> int:
+        return doc_styles.units(prop, self._styles[style][prop])
+
+    def _says(self, style: str, prop: str) -> bool:
+        """Whether a style says a value itself: one that is not the paragraph's, which is what
+        it would take from Normal. Onto a template only what `styles` asks for is added: the
+        template's Normal is not ours to compare with."""
+        if self._onto_styles():
+            return prop in self._given.get(style, {})
+        return self._units(style, prop) != self._units("paragraph", prop)
+
+    def _style_spacing(self, style: str, always: tuple[str, ...] = ()) -> str:
+        """A style's own `w:spacing`: what it always says, and what `_says()`."""
+        return _spacing_xml({prop: self._units(style, prop) for prop in _SPACING if prop in always or self._says(style, prop)})
+
+    def _style_indent(self, style: str, always: bool) -> str:
+        """A style's own `w:ind`; the right side only when it has one."""
+        left, right = self._units(style, "indentLeft"), self._units(style, "indentRight")
+        out = (f' w:left="{left}"' if always or left else "") + (f' w:right="{right}"' if right else "")
+        return f"<w:ind{out}/>" if out else ""
+
+    def _style_size(self, style: str) -> str:
+        size = self._units(style, "size")
+        return f'<w:sz w:val="{size}"/><w:szCs w:val="{size}"/>'
+
+    def _own_size(self, style: str) -> str:
+        """The size of a list or a quote, which is the document's until it has one of its own."""
+        says = "size" in self._given.get(style, {})
+        return self._style_size(style) if says and (self._onto_styles() or self._units(style, "size") != self._default_half_points) else ""
+
+    def _over_template(self, style: str) -> dict[str, Any]:
+        """What `styles` ask of a paragraph set in a style the TEMPLATE defines. The template's
+        definition is copied as it is, so the paragraph says it itself."""
+        asked = self._given.get(style, {})
+        if not asked or self._template is None or not self._onto_styles():
+            return {}
+        return asked if style == "paragraph" or self._template.defines(_STYLE_IDS[style]) else {}
+
+    def _styled_over(self, block: dict[str, Any], style: str) -> dict[str, Any]:
+        """A block or list item with `_over_template()` under what it says itself, and its runs
+        with the size. PHP `styledOver()`."""
+        asked = dict(self._over_template(style))
+        size = asked.pop("size", None)
+        if style == "list":
+            asked.pop("indentLeft", None)  # the numbering part's, which is never the template's
+            if asked.get("spaceBefore", 0) == 0 and asked.get("spaceAfter", 0) == 0:
+                asked.pop("spaceBefore", None)  # items that touch, as they do unasked
+                asked.pop("spaceAfter", None)
+        code = self._over_template("inlineCode").get("size")
+        missing = {prop: value for prop, value in asked.items() if block.get(prop) is None}
+        if missing:
+            block = {**block, **missing}
+        if (size is None and code is None) or not isinstance(block.get("runs"), list):
+            return block
+
+        def fill(run: dict[str, Any]) -> dict[str, Any]:
+            own = code if php_truthy(run.get("code")) else size
+            return run if own is None or run.get("size") is not None else {**run, "size": own}
+
+        runs: list[Any] = []
+        for run in block["runs"]:
+            if isinstance(run, dict):
+                run = fill(run)
+                change = run.get("revision")
+                was = change.get("format") if isinstance(change, dict) else None
+                if isinstance(was, dict) and isinstance(was.get("from"), dict):
+                    run = {**run, "revision": {**change, "format": {**was, "from": fill(was["from"])}}}
+            runs.append(run)
+        return {**block, "runs": runs}
+
     def _style_definitions(self) -> dict[str, str]:
         """Every style this document can use, by `w:styleId`, in emission order."""
-        heading_sizes = {1: 36, 2: 32, 3: 28, 4: 26, 5: 24, 6: 22}
         styles: dict[str, str] = {}
 
+        # The paragraph's own spacing where it is not the document default's.
+        unasked = doc_styles.DEFAULTS["paragraph"]
+        spaced = {prop: self._units("paragraph", prop) for prop in _SPACING}
+        body = _spacing_xml({prop: n for prop, n in spaced.items() if n != doc_styles.units(prop, unasked[prop])})
         styles["Normal"] = (
             '<w:style w:type="paragraph" w:default="1" w:styleId="Normal">'
-            '<w:name w:val="Normal"/><w:qFormat/></w:style>'
+            '<w:name w:val="Normal"/><w:qFormat/>' + (f"<w:pPr>{body}</w:pPr>" if body else "") + "</w:style>"
         )
 
         styles["Title"] = (
             '<w:style w:type="paragraph" w:styleId="Title">'
             '<w:name w:val="Title"/><w:basedOn w:val="Normal"/>'
             '<w:next w:val="Normal"/><w:qFormat/>'
-            '<w:pPr><w:spacing w:after="240"/></w:pPr>'
-            '<w:rPr><w:b/><w:sz w:val="56"/><w:szCs w:val="56"/></w:rPr>'
+            f'<w:pPr>{self._style_spacing("title", ("spaceAfter",))}</w:pPr>'
+            f'<w:rPr><w:b/>{self._style_size("title")}</w:rPr>'
             "</w:style>"
         )
 
-        for level, sz in heading_sizes.items():
+        for level in range(1, 7):
+            spacing = self._style_spacing(f"heading{level}", ("spaceBefore", "spaceAfter"))
             styles[f"Heading{level}"] = (
                 f'<w:style w:type="paragraph" w:styleId="Heading{level}">'
                 f'<w:name w:val="heading {level}"/><w:basedOn w:val="Normal"/>'
                 '<w:next w:val="Normal"/><w:qFormat/>'
-                '<w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/>'
+                f"<w:pPr><w:keepNext/>{spacing}"
                 f'<w:outlineLvl w:val="{level - 1}"/></w:pPr>'
-                f'<w:rPr><w:b/><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr>'
+                f'<w:rPr><w:b/>{self._style_size(f"heading{level}")}</w:rPr>'
                 "</w:style>"
             )
 
@@ -2418,33 +2530,47 @@ class DocxWriter:
             '<w:style w:type="paragraph" w:styleId="Quote">'
             '<w:name w:val="Quote"/><w:basedOn w:val="Normal"/>'
             '<w:next w:val="Normal"/><w:qFormat/>'
-            '<w:pPr><w:ind w:left="720"/></w:pPr>'
-            '<w:rPr><w:i/><w:color w:val="595959"/></w:rPr>'
+            f'<w:pPr>{self._style_spacing("quote")}{self._style_indent("quote", True)}</w:pPr>'
+            f'<w:rPr><w:i/><w:color w:val="595959"/>{self._own_size("quote")}</w:rPr>'
             "</w:style>"
         )
+
+        # Every line of a block is a paragraph, so space either side of the block is what
+        # contextual spacing leaves of it.
+        apart = self._styles["codeBlock"]["spaceBefore"] > 0 or self._styles["codeBlock"]["spaceAfter"] > 0
 
         styles["CodeBlock"] = (
             '<w:style w:type="paragraph" w:styleId="CodeBlock">'
             '<w:name w:val="Code Block"/><w:basedOn w:val="Normal"/><w:qFormat/>'
-            '<w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/>'
-            '<w:shd w:val="clear" w:color="auto" w:fill="F2F2F2"/></w:pPr>'
+            f'<w:pPr>{self._style_spacing("codeBlock", ("spaceAfter", "lineHeight"))}'
+            '<w:shd w:val="clear" w:color="auto" w:fill="F2F2F2"/>'
+            f'{self._style_indent("codeBlock", False)}{"<w:contextualSpacing/>" if apart else ""}</w:pPr>'
             '<w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>'
-            '<w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr>'
+            f'{self._style_size("codeBlock")}</w:rPr>'
             "</w:style>"
         )
+
+        # Items touch until they are given a space of their own.
+        if self._styles["list"]["spaceBefore"] == 0 and self._styles["list"]["spaceAfter"] == 0:
+            line = {"lineHeight": self._units("list", "lineHeight")} if self._says("list", "lineHeight") else {}
+            listed = _spacing_xml(line) + "<w:contextualSpacing/>"
+        else:
+            listed = self._style_spacing("list")
+        size = self._own_size("list")
 
         styles["ListParagraph"] = (
             '<w:style w:type="paragraph" w:styleId="ListParagraph">'
             '<w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:qFormat/>'
-            "<w:pPr><w:contextualSpacing/></w:pPr>"
-            "</w:style>"
+            + (f"<w:pPr>{listed}</w:pPr>" if listed else "")
+            + (f"<w:rPr>{size}</w:rPr>" if size else "")
+            + "</w:style>"
         )
 
         styles["InlineCode"] = (
             '<w:style w:type="character" w:styleId="InlineCode">'
             '<w:name w:val="Inline Code"/><w:qFormat/>'
             '<w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>'
-            '<w:sz w:val="20"/><w:shd w:val="clear" w:color="auto" w:fill="F2F2F2"/></w:rPr>'
+            f'<w:sz w:val="{self._units("inlineCode", "size")}"/><w:shd w:val="clear" w:color="auto" w:fill="F2F2F2"/></w:rPr>'
             "</w:style>"
         )
 
@@ -2455,15 +2581,15 @@ class DocxWriter:
             "</w:style>"
         )
 
-        # Only with a footnote, so every other document's styles stay
+        # Only with a footnote (or a size or space of its own), so every other document's styles stay
         # byte-identical. Word's own names ("footnote text", "footnote
         # reference").
-        if self._footnotes:
+        if self._footnotes or "footnote" in self._given:
             styles["FootnoteText"] = (
                 '<w:style w:type="paragraph" w:styleId="FootnoteText">'
                 '<w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:uiPriority w:val="99"/><w:unhideWhenUsed/>'
-                '<w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>'
-                '<w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr>'
+                f'<w:pPr>{self._style_spacing("footnote", ("spaceAfter", "lineHeight"))}</w:pPr>'
+                f'<w:rPr>{self._style_size("footnote")}</w:rPr>'
                 "</w:style>"
             )
             styles["FootnoteReference"] = (
@@ -2493,20 +2619,23 @@ class DocxWriter:
         # RULING PENDING: documents.md §1.2 rules for Node's
         # <w:multiLevelType w:val="hybridMultilevel"/>, which Word itself
         # writes. The shipped PHP engine omits it and this port follows it.
+        # `styles.list.indentLeft` is the first level's; Word goes no further than 22 inches.
+        step = self._units("list", "indentLeft")
+        hanging = min(LIST_HANGING, step)
         xml = [xml_declaration()]
         xml.append(f'<w:numbering xmlns:w="{NS_W}">')
 
         # Abstract 0: bullets, 6 indent levels.
         xml.append('<w:abstractNum w:abstractNumId="0">')
         for lvl in range(6):
-            indent = 720 * (lvl + 1)
+            indent = min(MAX_INDENT, step * (lvl + 1))
             xml.append(
                 f'<w:lvl w:ilvl="{lvl}">'
                 '<w:start w:val="1"/>'
                 '<w:numFmt w:val="bullet"/>'
                 '<w:lvlText w:val="&#8226;"/>'
                 '<w:lvlJc w:val="left"/>'
-                f'<w:pPr><w:ind w:left="{indent}" w:hanging="360"/></w:pPr>'
+                f'<w:pPr><w:ind w:left="{indent}" w:hanging="{hanging}"/></w:pPr>'
                 "</w:lvl>"
             )
         xml.append("</w:abstractNum>")
@@ -2514,14 +2643,14 @@ class DocxWriter:
         # Abstract 1: decimal, 6 indent levels.
         xml.append('<w:abstractNum w:abstractNumId="1">')
         for lvl in range(6):
-            indent = 720 * (lvl + 1)
+            indent = min(MAX_INDENT, step * (lvl + 1))
             xml.append(
                 f'<w:lvl w:ilvl="{lvl}">'
                 '<w:start w:val="1"/>'
                 '<w:numFmt w:val="decimal"/>'
                 f'<w:lvlText w:val="%{lvl + 1}."/>'
                 '<w:lvlJc w:val="left"/>'
-                f'<w:pPr><w:ind w:left="{indent}" w:hanging="360"/></w:pPr>'
+                f'<w:pPr><w:ind w:left="{indent}" w:hanging="{hanging}"/></w:pPr>'
                 "</w:lvl>"
             )
         xml.append("</w:abstractNum>")
@@ -2553,6 +2682,14 @@ def _zip_parts(parts: list[tuple[str, bytes]]) -> bytes:
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, payload)
     return buffer.getvalue()
+
+
+def _spacing_xml(units: dict[str, int]) -> str:
+    """A `w:spacing` with these properties of `styles`, in the file's units; "" for none."""
+    out = "".join(
+        f' w:{_SPACING[prop]}="{n}"' + (' w:lineRule="auto"' if prop == "lineHeight" else "") for prop, n in units.items()
+    )
+    return f"<w:spacing{out}/>" if out else ""
 
 
 def _run_body(text: str, tag: str = "t") -> str:

@@ -64,10 +64,10 @@ from ..helpers.chart import DEFAULT_ASPECT
 from ..helpers.php import finite_number, is_numeric, php_int, php_int_round, php_round, php_trim
 from ..exceptions import TrackedChangesRefused
 from ..schema import borders as border_rules
-from ..schema import revisions, shapes
+from ..schema import doc_styles, revisions, shapes
 from ..schema.schema import Schema
 from ..writer import template_section
-from ..writer.docx_writer import SDT_TAG_CODE, SDT_TAG_QUOTE, DocxWriter, split_columns
+from ..writer.docx_writer import SDT_TAG_CODE, SDT_TAG_QUOTE, LIST_HANGING, MAX_INDENT, DocxWriter, split_columns
 from ..writer.shape_xml import inner_twips
 from . import chart_reader, shape_reader, style_sheet
 from .docx_comments import DocxComments
@@ -149,7 +149,7 @@ _NO_CELL_STYLE: dict[str, Any] = {"key": "", "p": {}, "r": {}}
 #: whether its runs are written bold; for a list item, its level, whether it is the last, and
 #: its level's own properties; whether contextual spacing closes the space over or under it.
 _NO_PARA: dict[str, Any] = {
-    "style": None, "as": "Normal", "bold": False, "item": None, "last": True, "numbering": {}, "fromStyle": False,
+    "style": None, "as": "Normal", "bold": False, "item": None, "first": True, "last": True, "numbering": {}, "fromStyle": False,
     "afterSame": False, "beforeSame": False,
 }
 
@@ -522,6 +522,22 @@ def _parse_xml(xml: str | bytes) -> ET.Element | None:
     return part_xml.parse(xml, flat_text=True)
 
 
+#: Each entry of `styles`: what kind of style, its name in Word and the id the writer gives it.
+#: The paragraph first, as others follow it.
+_STYLE_NAMES = {
+    "paragraph": ("paragraph", "normal", "Normal"),
+    "title": ("paragraph", "title", "Title"),
+    **{f"heading{n}": ("paragraph", f"heading {n}", f"Heading{n}") for n in range(1, 7)},
+    "list": ("paragraph", "list paragraph", "ListParagraph"),
+    "quote": ("paragraph", "quote", "Quote"),
+    "codeBlock": ("paragraph", "code block", "CodeBlock"),
+    "inlineCode": ("character", "inline code", "InlineCode"),
+    "footnote": ("paragraph", "footnote text", "FootnoteText"),
+}
+
+_LIST_LEVELS = ("0", "1", "2", "3", "4", "5")
+
+
 class _MoveRanges:
     """The move ranges open in one direction: range id -> move name, innermost last. Each
     question costs the same however many are open."""
@@ -564,6 +580,8 @@ class DocxReader:
         self._numbering: dict[int, bool] = {}
         # numId -> ilvl -> that level's own paragraph properties.
         self._levels: dict[int, dict[str, dict[str, Any]]] = {}
+        # How far the writer would indent each level of a list, and hang its number, in twips.
+        self._list_step = (720, LIST_HANGING)
         # zip entry name (without leading word/) -> bytes, for media resolution.
         self._media: dict[str, bytes] = {}
         self._core_xml: bytes | None = None
@@ -1193,7 +1211,8 @@ class DocxReader:
     def _load_styles(self) -> dict[str, Any]:
         """The file's styles, and the styles the writer would give a document with the same
         defaults. Returns those defaults, `defaultFont` and `defaultSize`: what a paragraph with
-        no style of its own is set in, where that is not what the writer uses unasked."""
+        no style of its own is set in, where that is not what the writer uses unasked; and
+        `styles`, the same for each style the model has."""
         root = _parse_xml(self._styles_xml) if self._styles_xml is not None else None
         if root is None:
             return {}
@@ -1206,10 +1225,70 @@ class DocxReader:
             out["defaultFont"] = self._default_font
         if size != 22:
             out["defaultSize"] = _points_from(size, 2)
+        styles = self._file_styles(self._sheet, out)
+        if styles:
+            out["styles"] = styles
+        step = doc_styles.units("indentLeft", doc_styles.effective(out)["list"]["indentLeft"])
+        self._list_step = (step, min(LIST_HANGING, step))
         own = _parse_xml(DocxWriter.own_styles(out))
         assert own is not None
         self._own = StyleSheet(own)
         return out
+
+    def _file_styles(self, sheet: StyleSheet, defaults: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        """The document's `styles`: the size and spacing of each style the file defines and the
+        model has, where it is not the default. Said once here, a value is not repeated on the
+        blocks. One the model does not take (a line of an exact height, a space past Word's own
+        limit) is left to the blocks to say. PHP `fileStyles()`."""
+        out: dict[str, dict[str, Any]] = {}
+        for style, (kind, name, style_id) in _STYLE_NAMES.items():
+            found = None if style == "paragraph" else sheet.find(kind, name, style_id)
+            if found is None and style != "paragraph":
+                continue
+            character = kind == "character"
+            p = {} if character else sheet.paragraph(found, {}, {})
+            r = sheet.run(None, found) if character else sheet.run(found, None)
+            look: dict[str, int | None] = {
+                "size": r.get("sz", style_sheet.SIZE),
+                "spaceBefore": None if p.get("beforeAuto") else p.get("before", 0),
+                "spaceAfter": None if p.get("afterAuto") else p.get("after", 0),
+                "lineHeight": p.get("line", 240) if p.get("lineRule", "auto") == "auto" else None,
+                "indentLeft": p.get("left", 0),
+                "indentRight": p.get("right", 0),
+            }
+            if style == "list":
+                look["indentLeft"] = self._file_list_step()
+                if p.get("contextualSpacing", False):
+                    look["spaceBefore"] = look["spaceAfter"] = 0  # items that touch, as the writer's do
+            was = doc_styles.effective({**defaults, "styles": out})[style]
+            said = {}
+            for prop in doc_styles.DEFAULTS[style]:
+                units = look[prop]
+                if units is None or units == doc_styles.units(prop, was[prop]):
+                    continue
+                value = _points_from(units, {"size": 2, "lineHeight": 240}.get(prop, 20))
+                if doc_styles.allowed(prop, value):
+                    said[prop] = value
+            if said:
+                out[style] = said
+        # In the order the writer's table has them, whichever was read first.
+        return {style: out[style] for style in doc_styles.DEFAULTS if style in out}
+
+    def _file_list_step(self) -> int | None:
+        """How far each level of the file's lists is indented past the one above it, when they
+        all agree; else None."""
+        step: int | None = None
+        for levels in self._levels.values():
+            for key, p in levels.items():
+                if key not in _LIST_LEVELS:
+                    continue
+                level = int(key) + 1
+                left = p.get("left", 0)
+                if step is None:
+                    step = left if level == 1 else int(left / level)
+                if left != min(MAX_INDENT, step * level):
+                    return None
+        return step
 
     def _theme_fonts(self) -> dict[str, str | None]:
         """The Latin faces of the document's theme, which a style names as "minor" and "major"."""
@@ -1288,6 +1367,7 @@ class DocxReader:
             "as": as_,
             "bold": self._cell_bold and as_ in (self._plain_as, f"Heading{level}"),
             "item": num_pr[0] if num_pr is not None else None,
+            "first": not self._is_item(before),
             "last": not self._is_item(after),
             "numbering": self._levels.get(num_pr[1], {}).get(str(num_pr[0]), {}) if num_pr is not None else {},
             "fromStyle": from_style,
@@ -1346,12 +1426,14 @@ class DocxReader:
             if para[same]:
                 space[side] = 0
                 props.pop(key, None)
-        if "spaceBefore" not in props and space["before"] != was.get("before", 0):
-            props["spaceBefore"] = _points_from(space["before"], 20)
-        # The writer's list items touch until one of them says otherwise.
-        touching = item is not None and not para["last"] and "spaceBefore" not in props
-        if "spaceAfter" not in props and space["after"] != (0 if touching else was["after"]):
-            props["spaceAfter"] = _points_from(space["after"], 20)
+        # The writer's list items touch, and one that says either space has both.
+        touch = item is not None and was.get("contextualSpacing", False) and "spaceBefore" not in props and "spaceAfter" not in props
+        unasked = (was.get("before", 0) if para["first"] else 0, was["after"] if para["last"] else 0)
+        if not touch or (space["before"], space["after"]) != unasked:
+            if "spaceBefore" not in props and space["before"] != was.get("before", 0):
+                props["spaceBefore"] = _points_from(space["before"], 20)
+            if "spaceAfter" not in props and (space["after"] != was["after"] or touch and "spaceBefore" not in props):
+                props["spaceAfter"] = _points_from(space["after"], 20)
 
         if "lineHeight" not in props:
             line, rule = look.get("line", 240), look.get("lineRule", "auto")
@@ -1364,13 +1446,13 @@ class DocxReader:
             if line > 0 and line != was["line"]:
                 props["lineHeight"] = _points_from(line, 240)
 
-        left = was.get("left", 0) if item is None else 720 * (item + 1)
+        left = was.get("left", 0) if item is None else min(MAX_INDENT, self._list_step[0] * (item + 1))
         if "indentLeft" not in props and look.get("left", 0) != left and (item is None or "left" in look):
             props["indentLeft"] = _points_from(look.get("left", 0), 20)
         if "indentRight" not in props and look.get("right", 0) != was.get("right", 0):
             props["indentRight"] = _points_from(look.get("right", 0), 20)
         first = look.get("first", 0)
-        approximated = approximated or first != 0 and (item is None or first != -360)
+        approximated = approximated or first != 0 and (item is None or first != -self._list_step[1])
 
         keeps = look.get("keepNext", False)
         if keeps != was.get("keepNext", False):

@@ -41,7 +41,7 @@ from ..helpers.php import (
 from ..helpers.chart import label as chart_label
 from ..writer.named_images import PREFIX
 from . import anchor as anchors
-from . import comments, nesting, revisions, run_walk, shapes
+from . import comments, doc_styles, nesting, revisions, run_walk, shapes
 from ._numbers import finite
 from .schema import Schema
 from .validator import _HEX6, _IMAGE_SRC, Validator, is_meta_object
@@ -74,6 +74,11 @@ class Repairer:
 
         if "meta" in out:
             out = self._repair_meta(out)
+
+        if "styles" in out:
+            out["styles"] = doc_styles.repair(out["styles"], self._notes)
+            if out["styles"] is None:
+                del out["styles"]
 
         if out.get("blocks") is None or not is_list(out.get("blocks")):
             out["blocks"] = []

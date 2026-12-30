@@ -10,7 +10,7 @@ import hashlib
 
 from last_word import guide
 
-AGENT_GUIDE_SHA256 = "7958b1d16f25e06fb39ce94fd274ad87a9a07c45fa5f262c18cc7f0049b3ae6f"
+AGENT_GUIDE_SHA256 = "5100202766114e2d4999ddaccac26ab19fdfcc9658e93d23b2ca7e63f49127ce"
 
 
 def test_returns_the_guide_and_it_is_the_shared_one() -> None:

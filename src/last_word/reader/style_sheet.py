@@ -104,6 +104,14 @@ class StyleSheet:
         (None: there is none)."""
         return style_id if style_id is not None and self._type(style_id) == "paragraph" else self._default_style
 
+    def find(self, kind: str, name: str, style_id: str) -> str | None:
+        """The style of a type with this name, whatever its id and its letters' case, else the
+        one with this id; None for neither."""
+        for key, style in self._styles.items():
+            if style["type"] == kind and style["name"].lower() == name:
+                return key
+        return style_id if self._type(style_id) == kind else None
+
     def heading_level(self, style_id: str | None) -> int | None:
         """The heading level a style's name gives it ("heading 1", whatever its id), or None."""
         match = _HEADING.fullmatch(self._styles.get(style_id or "", {}).get("name", ""))

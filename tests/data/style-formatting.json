@@ -8,6 +8,15 @@
       "read": {
         "defaultFont": "Liberation Serif",
         "defaultSize": 12,
+        "styles": {
+          "heading1": {
+            "lineHeight": 1
+          },
+          "paragraph": {
+            "spaceAfter": 0,
+            "lineHeight": 1
+          }
+        },
         "blocks": [
           {
             "type": "heading",
@@ -17,8 +26,7 @@
                 "text": "Report",
                 "font": "Liberation Sans"
               }
-            ],
-            "lineHeight": 1
+            ]
           },
           {
             "type": "paragraph",
@@ -26,9 +34,7 @@
               {
                 "text": "Body"
               }
-            ],
-            "spaceAfter": 0,
-            "lineHeight": 1
+            ]
           },
           {
             "type": "paragraph",
@@ -37,9 +43,7 @@
                 "text": "More",
                 "italic": true
               }
-            ],
-            "spaceAfter": 0,
-            "lineHeight": 1
+            ]
           }
         ]
       }
@@ -99,6 +103,12 @@
       "read": {
         "defaultFont": "Times New Roman",
         "defaultSize": 10,
+        "styles": {
+          "paragraph": {
+            "spaceAfter": 0,
+            "lineHeight": 1
+          }
+        },
         "blocks": [
           {
             "type": "paragraph",
@@ -106,9 +116,7 @@
               {
                 "text": "x"
               }
-            ],
-            "spaceAfter": 0,
-            "lineHeight": 1
+            ]
           },
           {
             "type": "paragraph",
@@ -118,8 +126,7 @@
                 "size": 14
               }
             ],
-            "spaceAfter": 8,
-            "lineHeight": 1
+            "spaceAfter": 8
           }
         ]
       }
@@ -132,6 +139,16 @@
       "read": {
         "defaultFont": "Aptos",
         "defaultSize": 12,
+        "styles": {
+          "heading1": {
+            "size": 20,
+            "lineHeight": 1
+          },
+          "paragraph": {
+            "spaceAfter": 0,
+            "lineHeight": 1
+          }
+        },
         "blocks": [
           {
             "type": "heading",
@@ -141,11 +158,9 @@
                 "text": "H",
                 "bold": false,
                 "color": "#0F4761",
-                "size": 20,
                 "font": "Aptos Display"
               }
-            ],
-            "lineHeight": 1
+            ]
           },
           {
             "type": "paragraph",
@@ -153,9 +168,7 @@
               {
                 "text": "b"
               }
-            ],
-            "spaceAfter": 0,
-            "lineHeight": 1
+            ]
           },
           {
             "type": "paragraph",
@@ -164,9 +177,7 @@
                 "text": "major",
                 "font": "Aptos Display"
               }
-            ],
-            "spaceAfter": 0,
-            "lineHeight": 1
+            ]
           }
         ]
       }
@@ -176,6 +187,11 @@
       "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:link w:val=\"Heading1Char\"/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/><w:color w:val=\"2F5496\"/><w:sz w:val=\"32\"/></w:rPr></w:style><w:style w:type=\"character\" w:styleId=\"Heading1Char\"><w:name w:val=\"Heading 1 Char\"/><w:link w:val=\"Heading1\"/><w:rPr><w:b/><w:color w:val=\"2F5496\"/><w:sz w:val=\"32\"/></w:rPr></w:style><w:style w:type=\"character\" w:styleId=\"Strong\"><w:name w:val=\"Strong\"/><w:rPr><w:b/></w:rPr></w:style><w:style w:type=\"character\" w:styleId=\"Loud\"><w:name w:val=\"Loud\"/><w:basedOn w:val=\"Strong\"/><w:rPr><w:shd w:val=\"clear\" w:fill=\"FFEE00\"/><w:spacing w:val=\"20\"/></w:rPr></w:style>",
       "body": "<w:p><w:r><w:rPr><w:rStyle w:val=\"Heading1Char\"/></w:rPr><w:t xml:space=\"preserve\">a </w:t></w:r><w:r><w:rPr><w:rStyle w:val=\"Strong\"/></w:rPr><w:t xml:space=\"preserve\">b </w:t></w:r><w:r><w:rPr><w:rStyle w:val=\"Loud\"/></w:rPr><w:t xml:space=\"preserve\">c </w:t></w:r><w:r><w:rPr><w:rStyle w:val=\"Heading1\"/></w:rPr><w:t xml:space=\"preserve\">d</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:rPr><w:rStyle w:val=\"Strong\"/></w:rPr><w:t xml:space=\"preserve\">bold off in a bold heading </w:t></w:r><w:r><w:rPr><w:rStyle w:val=\"Strong\"/><w:b/></w:rPr><w:t xml:space=\"preserve\">on</w:t></w:r></w:p>",
       "read": {
+        "styles": {
+          "heading1": {
+            "size": 16
+          }
+        },
         "blocks": [
           {
             "type": "paragraph",
@@ -211,14 +227,12 @@
               {
                 "text": "bold off in a bold heading ",
                 "bold": false,
-                "color": "#2F5496",
-                "size": 16
+                "color": "#2F5496"
               },
               {
                 "text": "on",
                 "bold": true,
-                "color": "#2F5496",
-                "size": 16
+                "color": "#2F5496"
               }
             ]
           }
@@ -230,6 +244,15 @@
       "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:sz w:val=\"32\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Quote\"><w:name w:val=\"Quote\"/><w:basedOn w:val=\"Normal\"/></w:style><w:style w:type=\"character\" w:styleId=\"Hyperlink\"><w:name w:val=\"Hyperlink\"/><w:rPr><w:color w:val=\"0563C1\"/><w:u w:val=\"single\"/></w:rPr></w:style>",
       "body": "<w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t xml:space=\"preserve\">light</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Quote\"/></w:pPr><w:r><w:t xml:space=\"preserve\">upright</w:t></w:r></w:p><w:p><w:hyperlink r:id=\"rIdL\"><w:r><w:t xml:space=\"preserve\">plain </w:t></w:r><w:r><w:rPr><w:rStyle w:val=\"Hyperlink\"/></w:rPr><w:t xml:space=\"preserve\">styled</w:t></w:r></w:hyperlink></w:p>",
       "read": {
+        "styles": {
+          "heading2": {
+            "spaceBefore": 0,
+            "spaceAfter": 8
+          },
+          "quote": {
+            "indentLeft": 0
+          }
+        },
         "blocks": [
           {
             "type": "heading",
@@ -240,8 +263,6 @@
                 "bold": false
               }
             ],
-            "spaceBefore": 0,
-            "spaceAfter": 8,
             "keepNext": false
           },
           {
@@ -255,8 +276,7 @@
                     "italic": false,
                     "color": "#000000"
                   }
-                ],
-                "indentLeft": 0
+                ]
               }
             ]
           },
@@ -1203,6 +1223,11 @@
       "body": "<w:p><w:pPr><w:pStyle w:val=\"Title\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Plan</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Title\"/></w:pPr><w:r><w:t xml:space=\"preserve\">A second one</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">x</w:t></w:r></w:p>",
       "read": {
         "title": "Plan",
+        "styles": {
+          "title": {
+            "spaceAfter": 8
+          }
+        },
         "blocks": [
           {
             "type": "paragraph",

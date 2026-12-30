@@ -36,7 +36,7 @@ from ..helpers.php import (
     php_str,
 )
 from ..writer import named_images, template_section
-from . import comments, nesting, revisions, run_walk, shapes
+from . import comments, doc_styles, nesting, revisions, run_walk, shapes
 from ._numbers import finite
 from .schema import Schema
 
@@ -480,6 +480,8 @@ class Validator:
         if doc.get("defaultFont") is not None and not isinstance(doc["defaultFont"], str):
             errors.append(_error("defaultFont", "defaultFont must be a font family name"))
         _check_number(doc.get("defaultSize"), "defaultSize", "defaultSize", errors, True)
+        if doc.get("styles") is not None:
+            errors.extend(_error(doc_styles.path_of(at), message) for at, message in doc_styles.problems(doc["styles"]))
 
         self._stretch_at = {}
         page = doc.get("page")

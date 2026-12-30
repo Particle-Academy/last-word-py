@@ -16,7 +16,7 @@ import pytest
 import last_word
 from tests._files import NS, docx
 
-SF_SHA256 = "e3f4bc353f89981d301072fa4129e98da7dc4983e9625b6e8d625d7d209746ca"
+SF_SHA256 = "3de11b1f84428d6b8caf3b7b496e46985a3244631a72efe1b5329e079c6e61f4"
 _RAW = (Path(__file__).parent / "data" / "style-formatting.json").read_bytes().replace(b"\r\n", b"\n")
 CASES: list[dict[str, Any]] = json.loads(_RAW)["cases"]
 _XML = '<?xml version="1.0" encoding="UTF-8"?>'
@@ -80,8 +80,9 @@ def test_a_tracked_change_keeps_styled_text() -> None:
     )
     read = last_word.read(bytes_of({"styles": styles, "body": body}), preserve_tracked_changes=True)
     block = read["blocks"][0]
-    assert block["runs"][0]["revision"]["format"]["from"] == {"bold": False, "color": "#AA0000", "size": 25}
-    assert block["revision"]["format"]["from"] == {"spaceBefore": 10, "spaceAfter": 0, "lineHeight": 1, "keepNext": False}
+    assert block["runs"][0]["revision"]["format"]["from"] == {"bold": False, "color": "#AA0000"}
+    assert block["revision"]["format"]["from"] == {"keepNext": False}
+    assert read["styles"]["heading1"] == {"size": 25, "spaceBefore": 10, "spaceAfter": 0, "lineHeight": 1}
     assert last_word.validate(read) == []
 
 

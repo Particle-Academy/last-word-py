@@ -506,6 +506,19 @@ works with any agent loop, and is the same text as the PHP and Node packages'
 `agent-guide/professional-documents.md` (shipped here as
 `last_word/agent_guide.md`).
 
+## Sizes and spacing: `styles`
+
+- Set the look of a kind of text once: `{"styles": {"heading1": {"size": 20}, "paragraph":
+  {"spaceAfter": 6, "lineHeight": 1.15}, "list": {"spaceAfter": 3}}}`. Keys: `title`, `heading1` to
+  `heading6`, `paragraph`, `list`, `quote`, `codeBlock`, `inlineCode`, `footnote`. Properties: `size`,
+  `spaceBefore`, `spaceAfter`, `lineHeight`, and `indentLeft` (list, quote, code) and `indentRight` (quote, code).
+- `last_word.styles(doc)` gives every value the document is written with, in the same shape; `last_word.styles()` the defaults.
+- The block or run wins, then `styles`, then the default. With a `template`, its styles win where `styles`
+  say nothing.
+- The size of body text is `defaultSize`; `paragraph` takes no `size`. A quote and a list follow the
+  paragraph's line height, and a quote its spacing, until they have their own. Headings do not.
+- Do not put a size or a space on every block to change a document's look: change `styles`.
+
 ## Formatting from styles (reading a .docx)
 
 - `read()` resolves the document defaults, theme fonts and paragraph, character,
@@ -514,9 +527,11 @@ works with any agent loop, and is the same text as the PHP and Node packages'
 - **`bold`, `italic`, `underline` and `keepNext` can be `False`**, where the
   writer's own style is on (a heading, a quote, a link, a header row). Test for
   true, never for the key being there. Written, `False` wins over the style.
+- The size and spacing of the file's own styles come back once, in `styles`; a block
+  carries only what differs from them.
 - To give a read document YOUR look, drop the formatting keys from its runs and
-  blocks, and `defaultFont` and `defaultSize`; then write it, with a `template` if
-  you have one. With them left in, the file's own look wins over the template's.
+  blocks, and `styles`, `defaultFont` and `defaultSize`; then write it, with a
+  `template` if you have one. With them left in, the file's own look wins over the template's.
 - **Still lost, and counted in `unrepresented`:**
   - `run-style-dropped`: all caps, hidden text, super- and subscript, raised or
     stretched text, double strike, outline, shadow, any underline but a single
@@ -528,8 +543,8 @@ works with any agent loop, and is the same text as the PHP and Node packages'
   - `format-approximated`: lines only a part of a table style draws; a header row
     without shading, which is written grey.
 - **Still lost without a report:** empty paragraphs (an empty cell takes the
-  writer's height), the gap between a paragraph border and its text, the look of
-  code blocks, bullet characters and number formats, a table narrower than the
+  writer's height), the gap between a paragraph border and its text, the font and
+  colours of code blocks, bullet characters and number formats, a table narrower than the
   text without a set width, frames, and the style names themselves.
 
 ## Traps
