@@ -67,30 +67,11 @@ from ..schema import borders as border_rules
 from ..schema import revisions, shapes
 from ..schema.schema import Schema
 from ..writer import template_section
-from ..writer.docx_writer import SDT_TAG_CODE, SDT_TAG_QUOTE, split_columns
+from ..writer.docx_writer import SDT_TAG_CODE, SDT_TAG_QUOTE, DocxWriter, split_columns
 from ..writer.shape_xml import inner_twips
-from . import chart_reader, shape_reader
+from . import chart_reader, shape_reader, style_sheet
 from .docx_comments import DocxComments
-
-#: w:highlight named colors -> hex.
-HIGHLIGHT_COLORS: dict[str, str] = {
-    "yellow": "#FFFF00",
-    "green": "#00FF00",
-    "cyan": "#00FFFF",
-    "magenta": "#FF00FF",
-    "blue": "#0000FF",
-    "red": "#FF0000",
-    "darkBlue": "#00008B",
-    "darkCyan": "#008B8B",
-    "darkGreen": "#006400",
-    "darkMagenta": "#8B008B",
-    "darkRed": "#8B0000",
-    "darkYellow": "#808000",
-    "darkGray": "#A9A9A9",
-    "lightGray": "#D3D3D3",
-    "black": "#000000",
-    "white": "#FFFFFF",
-}
+from .style_sheet import HIGHLIGHT_COLORS, StyleSheet
 
 _ORDERED_FORMATS = (
     "decimal",
@@ -157,6 +138,23 @@ _BOOKMARK = "\0bookmark"
 
 #: Marks the "\n" run a `w:br w:type="column"` reads as, until its paragraph is split.
 _COLUMN_MARK = "\0columnBreak"
+
+#: The key a run's properties carry their styled values under, until they are made into a run.
+_STYLED = "\0styled"
+
+#: What a table style brings to a cell, when nothing does.
+_NO_CELL_STYLE: dict[str, Any] = {"key": "", "p": {}, "r": {}}
+
+#: The paragraph being read, before there is one: its style and the one it is written with;
+#: whether its runs are written bold; for a list item, its level, whether it is the last, and
+#: its level's own properties; whether contextual spacing closes the space over or under it.
+_NO_PARA: dict[str, Any] = {
+    "style": None, "as": "Normal", "bold": False, "item": None, "last": True, "numbering": {}, "fromStyle": False,
+    "afterSame": False, "beforeSame": False,
+}
+
+_TABLE_LOOK = {"firstRow": 0x20, "lastRow": 0x40, "firstColumn": 0x80, "lastColumn": 0x100, "noHBand": 0x200, "noVBand": 0x400}
+_HEX_MASK = re.compile(r"[0-9A-Fa-f]{1,8}")
 
 #: The elements that wrap changed runs, and the model kind each one is.
 _REVISION_WRAPPERS = {"ins": "insert", "del": "delete", "moveFrom": "moveFrom", "moveTo": "moveTo"}
@@ -279,6 +277,51 @@ def _parse_borders(container: ET.Element | None, edges: tuple[str, ...], lose: L
     for _ in range(dropped):
         lose()
     return out or None
+
+
+def _table_look(look: ET.Element | None) -> set[str]:
+    """Which parts of its style a table turns on, from the attributes or the older bit mask:
+    `firstRow`, `lastRow`, `firstColumn`, `lastColumn`, `hBand`, `vBand`."""
+    if look is None:
+        return set()
+    mask = _w_attr(look, "val") or ""
+    bits = int(mask, 16) if _HEX_MASK.fullmatch(mask) is not None else 0
+    out: set[str] = set()
+    for name, bit in _TABLE_LOOK.items():
+        said = _w_attr(look, name)
+        on = _toggle_on(said) if said is not None else bits & bit != 0
+        part = {"noHBand": "hBand", "noVBand": "vBand"}.get(name, name)
+        if on == (part == name):
+            out.add(part)
+    return out
+
+
+def _table_part(style: dict[str, Any], look: set[str], row: int, rows: int, col: int, last_col: bool) -> dict[str, Any]:
+    """What a table style brings to one cell: the whole table's, then its bands', its columns',
+    its rows' and its corner's, each over the one before."""
+    first = "firstRow" in look and row == 0
+    last = "lastRow" in look and row == rows - 1
+    left = "firstColumn" in look and col == 0
+    right = "lastColumn" in look and last_col
+    names: list[str] = []
+    if "vBand" in look and not left and not right:
+        names.append("band1Vert" if (col - ("firstColumn" in look)) % 2 == 0 else "band2Vert")
+    if "hBand" in look and not first and not last:
+        names.append("band1Horz" if (row - ("firstRow" in look)) // style["band"] % 2 == 0 else "band2Horz")
+    names += [name for name, on in (("lastCol", right), ("firstCol", left), ("lastRow", last), ("firstRow", first)) if on]
+    if first or last:
+        names += [name for name, on in (("neCell" if first else "seCell", right), ("nwCell" if first else "swCell", left)) if on]
+    out = {"key": style["id"], "p": style["p"], "r": style["r"], "shd": style["shd"] or ""}
+    for name in names:
+        part = style["regions"].get(name)
+        if part is not None:
+            out = {
+                "key": f"{out['key']}|{name}",
+                "p": {**out["p"], **part["p"]},
+                "r": {**out["r"], **part["r"]},
+                "shd": part["shd"] if part["shd"] is not None else out["shd"],
+            }
+    return out
 
 
 def _parse_sides(container: ET.Element | None) -> dict[str, Any] | None:
@@ -415,11 +458,11 @@ def _parse_page_decoration(sect_pr: ET.Element, document: ET.Element | None, los
     return out
 
 
-def _parse_paragraph_properties(p_pr: ET.Element | None, lose: Lose) -> dict[str, Any]:
-    """Paragraph properties back into the model.
+def _parse_paragraph_properties(p_pr: ET.Element | None, lose: Lose, rule: str = "auto") -> dict[str, Any]:
+    """What a paragraph says itself, back into the model.
 
-    The same set ``paragraph``, ``heading`` and a list item all accept.
-    ``align`` is left to the caller, which already computed it.
+    The same set ``paragraph``, ``heading`` and a list item all accept, less ``align``.
+    ``rule`` is what a line height with no ``w:lineRule`` is taken as.
     """
     if p_pr is None:
         return {}
@@ -432,7 +475,7 @@ def _parse_paragraph_properties(p_pr: ET.Element | None, lose: Lose) -> dict[str
             if value is not None:
                 out[key] = _points_from(value, 20)
         line = finite_number(_w_attr(spacing, "line"))
-        if line is not None and _w_attr(spacing, "lineRule") == "auto":
+        if line is not None and (_w_attr(spacing, "lineRule") or rule) == "auto":
             line_height = _points_from(line, 240)
             if line_height > 0:
                 out["lineHeight"] = line_height
@@ -519,10 +562,13 @@ class DocxReader:
         self._rels: dict[str, dict[str, Any]] = {}
         # numId -> ordered? (level-0 numFmt is decimal-ish)
         self._numbering: dict[int, bool] = {}
+        # numId -> ilvl -> that level's own paragraph properties.
+        self._levels: dict[int, dict[str, dict[str, Any]]] = {}
         # zip entry name (without leading word/) -> bytes, for media resolution.
         self._media: dict[str, bytes] = {}
         self._core_xml: bytes | None = None
         self._styles_xml: bytes | None = None
+        self._theme_xml: bytes | None = None
         self._title: str | None = None
         # header/footer part name (without leading word/) -> XML bytes.
         self._band_parts: dict[str, bytes] = {}
@@ -594,6 +640,30 @@ class DocxReader:
         # True while a footnote's blocks are read: a reference inside one is ignored.
         self._in_footnote = False
         self._reset_shapes()
+        self._reset_styles()
+
+    def _reset_styles(self) -> None:
+        # The file's styles; None without a styles part, and then nothing but direct
+        # formatting is read.
+        self._sheet: StyleSheet | None = None
+        # The styles the writer would give this document: a value that comes from the file's
+        # is surfaced where it differs.
+        self._own: StyleSheet | None = None
+        # The document's own default face: text in it is not code, whatever the face.
+        self._default_font = style_sheet.FONT
+        # The style the writer gives a plain paragraph where one is being read.
+        self._plain_as = "Normal"
+        # True for the paragraphs directly in a header row's cell, which the writer makes bold.
+        self._cell_bold = False
+        # What the table style brings to the cell being read.
+        self._cell_style = _NO_CELL_STYLE
+        # The paragraph being read, as its styles are resolved.
+        self._para = _NO_PARA
+        # Kinds of formatting that paragraph loses, each reported once for it.
+        self._para_lost: dict[str, None] = {}
+        # The paragraph or table either side of each one in the parts read, past markup that
+        # is neither: an element does not know its neighbours.
+        self._siblings: dict[ET.Element, tuple[ET.Element | None, ET.Element | None]] = {}
 
     def _reset_notes(self) -> None:
         # What the document holds that the model does not: places, kinds and counts, never
@@ -673,6 +743,7 @@ class DocxReader:
         self._toc_scans = 0
         self._reset_revisions()
         self._reset_shapes()
+        self._reset_styles()
         document_xml = self._open_archive(data)
         if self._refuse_tracked_changes and any(self._tracked.values()):
             raise TrackedChangesRefused(*self._tracked.values())
@@ -684,6 +755,9 @@ class DocxReader:
         body = _first_child_by_name(root, "body")
         if body is not None and self._comments is not None:
             self._comments.index(body)  # every range, before any block is read
+        defaults = self._load_styles()
+        self._index_siblings(root)
+        self._index_siblings(self._footnotes_root)
 
         # Canonical title slot: docProps/core.xml dc:title. When absent, the
         # pre-0.2.0 legacy slot -- the first top-level Title-styled paragraph --
@@ -718,7 +792,7 @@ class DocxReader:
         # every document written before `page` existed contains.
         if page is not None:
             doc["page"] = page
-        doc.update(self._parse_doc_defaults())
+        doc.update(defaults)
 
         if dropped > 0:
             self._note_once("/page", "layout-not-preserved", dropped)
@@ -979,6 +1053,7 @@ class DocxReader:
         p = _first_child_by_name(root, "p")
         if p is None:
             return None
+        self._para = {**_NO_PARA, "style": _style_id_of(p)}
 
         pieces: list[list[str]] = [[]]
         first_run: ET.Element | None = None
@@ -1033,9 +1108,8 @@ class DocxReader:
 
         segments = ["".join(piece) for piece in pieces]
         if len(segments) == 1:
-            jc = _w_attr(_first_child_by_name(_first_child_by_name(p, "pPr"), "jc"), "val") or ""
-            slot = "center" if jc == "center" else "right" if jc in ("right", "end") else "left"
-            slots = {slot: segments[0]}
+            align = self._align_of(_first_child_by_name(p, "pPr"))
+            slots = {align if align in ("center", "right") else "left": segments[0]}
         elif len(segments) == 2:
             slots = {"left": segments[0], "right": segments[1]}
         else:
@@ -1046,6 +1120,20 @@ class DocxReader:
             return None
 
         r_pr = _first_child_by_name(first_run, "rPr") if first_run is not None else None
+        look = self._run_style(r_pr)
+        if look is not None:
+            styled = look[0]
+            if styled.get("sz", style_sheet.SIZE) != 18:
+                band["size"] = styled.get("sz", style_sheet.SIZE) / 2
+            if styled.get("color") != "6B7280":
+                band["color"] = "#" + (styled.get("color") or "000000")
+            if (
+                any(styled.get(flag) for flag in ("b", "i", "caps", "smallCaps"))
+                or styled.get("u", "none") != "none"
+                or styled.get("font", style_sheet.FONT) != self._default_font
+            ):
+                self._note_once(f"/page/{key}", "run-style-dropped")  # a line of text, a size and a colour: nothing else
+            return band
         sz = finite_number(_w_attr(_first_child_by_name(r_pr, "sz"), "val"))
         if sz is not None and php_int(sz) != 18 and php_int(sz) > 0:
             band["size"] = php_int(sz) / 2
@@ -1062,6 +1150,7 @@ class DocxReader:
         rels, self._rels = self._rels, self._band_rels.get(name, {})
         self._in_band = True
         self._band_charts_lost = 0
+        self._index_siblings(root)
         self._shape_where = f"/page/{key}"
         try:
             blocks = self._parse_block_container(root)
@@ -1099,28 +1188,282 @@ class DocxReader:
             state["field"] = None
         return ""
 
-    def _parse_doc_defaults(self) -> dict[str, Any]:
-        """`defaultFont` / `defaultSize` from styles.xml, defaults omitted."""
-        if self._styles_xml is None:
-            return {}
-        root = _parse_xml(self._styles_xml)
+    # ─── Styles ──────────────────────────────────────────────────────────
+
+    def _load_styles(self) -> dict[str, Any]:
+        """The file's styles, and the styles the writer would give a document with the same
+        defaults. Returns those defaults, `defaultFont` and `defaultSize`: what a paragraph with
+        no style of its own is set in, where that is not what the writer uses unasked."""
+        root = _parse_xml(self._styles_xml) if self._styles_xml is not None else None
         if root is None:
             return {}
-        r_pr_default = _first_descendant_by_name(root, "rPrDefault")
-        r_pr = _first_child_by_name(r_pr_default, "rPr") if r_pr_default is not None else None
-        if r_pr is None:
-            return {}
-
+        self._sheet = StyleSheet(root, self._theme_fonts())
+        body = self._sheet.run(None, None)
+        self._default_font = body.get("font", style_sheet.FONT)
+        size = body.get("sz", style_sheet.SIZE)
         out: dict[str, Any] = {}
-        r_fonts = _first_child_by_name(r_pr, "rFonts")
-        ascii_font = _w_attr(r_fonts, "ascii") if r_fonts is not None else None
-        if isinstance(ascii_font, str) and ascii_font not in ("", "Calibri"):
-            out["defaultFont"] = ascii_font
-        sz = _first_child_by_name(r_pr, "sz")
-        val = finite_number(_w_attr(sz, "val")) if sz is not None else None
-        if val is not None and php_int(val) != 22 and _points_from(val, 2) > 0:
-            out["defaultSize"] = _points_from(val, 2)
+        if self._default_font != "Calibri":
+            out["defaultFont"] = self._default_font
+        if size != 22:
+            out["defaultSize"] = _points_from(size, 2)
+        own = _parse_xml(DocxWriter.own_styles(out))
+        assert own is not None
+        self._own = StyleSheet(own)
         return out
+
+    def _theme_fonts(self) -> dict[str, str | None]:
+        """The Latin faces of the document's theme, which a style names as "minor" and "major"."""
+        root = _parse_xml(self._theme_xml) if self._theme_xml is not None else None
+        scheme = _first_descendant_by_name(root, "fontScheme") if root is not None else None
+        return {
+            which: _w_attr(_first_child_by_name(_first_child_by_name(scheme, which + "Font"), "latin"), "typeface") or None
+            for which in ("minor", "major")
+        }
+
+    def _index_siblings(self, root: ET.Element | None) -> None:
+        if root is None or self._sheet is None:
+            return
+        for parent in root.iter():
+            before: ET.Element | None = None
+            for node in parent:
+                if _local(node.tag) not in ("p", "tbl", "sdt", "customXml"):
+                    continue
+                self._siblings[node] = (before, None)
+                if before is not None:
+                    self._siblings[before] = (self._siblings[before][0], node)
+                before = node
+
+    def _enter(self, as_: str, bold: bool = False, cell: dict[str, Any] | None = None) -> Callable[[], None]:
+        """Into blocks the writer sets as `as_` (a footnote, a quote, a cell); the answer leaves
+        them again."""
+        was = self._plain_as, self._cell_bold, self._cell_style, self._para, self._para_lost
+        self._plain_as, self._cell_bold, self._cell_style, self._para_lost = as_, bold, cell or _NO_CELL_STYLE, {}
+
+        def leave() -> None:
+            self._plain_as, self._cell_bold, self._cell_style, self._para, self._para_lost = was
+
+        return leave
+
+    def _enter_paragraph(
+        self, p: ET.Element, num_pr: tuple[int, int] | None, outline: int | None, inside_quote: bool, plain: bool
+    ) -> tuple[dict[str, Any], int | None, tuple[int, int] | None]:
+        """What a paragraph's style makes it: a heading by its name or its outline level (9 is
+        body text), a list item by its numbering. And the style the writer will give it, kept in
+        `_para` while its runs are read. `num_pr` and `outline` are what it says itself."""
+        style = _style_id_of(p)
+        direct = style_sheet.p_pr(_first_child_by_name(p, "pPr"))
+        sheet = self._sheet
+        look = sheet.paragraph(style, self._cell_style["p"], direct) if sheet is not None else {}
+
+        heading = _HEADING_STYLE.match(style or "")
+        if heading is not None:
+            level: int | None = int(heading.group(1))
+        else:
+            level = sheet.heading_level(style) if outline is None and sheet is not None else None
+            outline = look.get("outline") if outline is None else outline
+            if level is None and outline is not None and outline < 9:
+                level = max(1, outline + 1)
+        level = min(level, 6) if level is not None else None
+
+        from_style = False
+        if num_pr is None and sheet is not None and "numId" not in direct and look.get("numId", 0) > 0:
+            if level is not None:
+                self._para_lost["layout-not-preserved"] = None  # a numbered heading: the number is not in the model
+            elif look["numId"] in self._numbering and style != "CodeBlock":
+                num_pr = (max(0, min(5, look.get("ilvl", 0))), look["numId"])
+                from_style = True
+
+        if plain:
+            as_ = self._plain_as
+        elif num_pr is not None:
+            as_ = "ListParagraph"
+        elif style == "Quote" and not inside_quote:
+            as_ = "Quote"
+        else:
+            as_ = f"Heading{level}" if level is not None else self._plain_as
+        before, after = self._siblings.get(p, (None, None))
+        close = look.get("contextualSpacing", False)
+        self._para = {
+            "style": style,
+            "as": as_,
+            "bold": self._cell_bold and as_ in (self._plain_as, f"Heading{level}"),
+            "item": num_pr[0] if num_pr is not None else None,
+            "last": not self._is_item(after),
+            "numbering": self._levels.get(num_pr[1], {}).get(str(num_pr[0]), {}) if num_pr is not None else {},
+            "fromStyle": from_style,
+            "afterSame": close and self._same_style(style, before),
+            "beforeSame": close and self._same_style(style, after),
+        }
+        return look, level, num_pr
+
+    def _same_style(self, style: str | None, other: ET.Element | None) -> bool:
+        """Whether a neighbour is a paragraph of the same style."""
+        if other is None or self._sheet is None or _local(other.tag) != "p":
+            return False
+        return self._sheet.paragraph_style(_style_id_of(other)) == self._sheet.paragraph_style(style)
+
+    def _is_item(self, other: ET.Element | None) -> bool:
+        """Whether a neighbour is a list item, so that the writer sets the two against each other."""
+        if other is None or self._sheet is None or _local(other.tag) != "p":
+            return False
+        look = self._sheet.paragraph(_style_id_of(other), {}, style_sheet.p_pr(_first_child_by_name(other, "pPr")))
+        return bool(look.get("numId", 0) > 0)
+
+    def _paragraph_style(self, p_pr: ET.Element | None) -> dict[str, Any]:
+        """The paragraph being read, as its style and its place in a list set it."""
+        assert self._sheet is not None
+        para = self._para
+        return self._sheet.paragraph(para["style"], self._cell_style["p"], style_sheet.p_pr(p_pr), para["numbering"], para["fromStyle"])
+
+    def _align_of(self, p_pr: ET.Element | None) -> str | None:
+        """A paragraph's alignment, its style's when it has none of its own; None for left."""
+        jc = _first_child_by_name(p_pr, "jc")
+        if jc is not None or self._sheet is None:
+            return _ALIGNMENTS.get(_w_attr(jc, "val") or "")
+        return _ALIGNMENTS.get(self._paragraph_style(p_pr).get("jc", ""))
+
+    def _paragraph_properties(self, p_pr: ET.Element | None) -> dict[str, Any]:
+        """A paragraph's own properties, plus what its style gives it where the writer's own
+        style would not. A value the paragraph states itself is kept as it is, except a space
+        that contextual spacing closes. `align` is `_align_of()`'s."""
+        props = _parse_paragraph_properties(p_pr, self._lose, "auto" if self._sheet is not None else "")
+        if self._sheet is None or self._own is None:
+            return props
+        para, item = self._para, self._para["item"]
+        look = self._paragraph_style(p_pr)
+        was = self._own.paragraph(para["as"], {}, {})
+        approximated = False
+
+        # Space either side. Between two paragraphs of a style with contextual spacing there is
+        # none; HTML's automatic spacing is 14pt, and none in a list.
+        space: dict[str, int] = {}
+        for side, key, same in (("before", "spaceBefore", "afterSame"), ("after", "spaceAfter", "beforeSame")):
+            space[side] = look.get(side, 0)
+            if look.get(side + "Auto", False):
+                space[side] = 280 if item is None else 0
+                approximated = True
+                props.pop(key, None)
+            if para[same]:
+                space[side] = 0
+                props.pop(key, None)
+        if "spaceBefore" not in props and space["before"] != was.get("before", 0):
+            props["spaceBefore"] = _points_from(space["before"], 20)
+        # The writer's list items touch until one of them says otherwise.
+        touching = item is not None and not para["last"] and "spaceBefore" not in props
+        if "spaceAfter" not in props and space["after"] != (0 if touching else was["after"]):
+            props["spaceAfter"] = _points_from(space["after"], 20)
+
+        if "lineHeight" not in props:
+            line, rule = look.get("line", 240), look.get("lineRule", "auto")
+            if rule != "auto":
+                # A height in points: the multiple of the text's own line that comes to it.
+                under = self._sheet.run(para["style"], None, self._cell_style["r"], self._cell_style["key"])
+                single = under.get("sz", style_sheet.SIZE) * 12
+                line = 240 if rule == "atLeast" and line <= single else php_int_round(line * 240 / single)
+                approximated = approximated or line != 240
+            if line > 0 and line != was["line"]:
+                props["lineHeight"] = _points_from(line, 240)
+
+        left = was.get("left", 0) if item is None else 720 * (item + 1)
+        if "indentLeft" not in props and look.get("left", 0) != left and (item is None or "left" in look):
+            props["indentLeft"] = _points_from(look.get("left", 0), 20)
+        if "indentRight" not in props and look.get("right", 0) != was.get("right", 0):
+            props["indentRight"] = _points_from(look.get("right", 0), 20)
+        first = look.get("first", 0)
+        approximated = approximated or first != 0 and (item is None or first != -360)
+
+        keeps = look.get("keepNext", False)
+        if keeps != was.get("keepNext", False):
+            props["keepNext"] = keeps
+        if "shading" not in props and look.get("shd"):
+            props["shading"] = "#" + look["shd"]
+        borders = dict(props.get("borders", {}))
+        for edge in BOX_EDGES:
+            if edge not in borders:
+                drawn = _parse_border_edge(look.get("edge." + edge), self._lose)
+                if drawn is not None and drawn.get("style") != "none":
+                    borders[edge] = self._sound_borders({edge: drawn})[edge]
+        if borders:
+            props["borders"] = borders
+
+        if approximated and self._lost is None:
+            self._para_lost["layout-not-preserved"] = None
+        order = ("spaceBefore", "spaceAfter", "lineHeight", "indentLeft", "indentRight", "keepNext", "shading", "borders")
+        return {key: props[key] for key in order if key in props}
+
+    def _sound_borders(self, found: dict[str, Any]) -> dict[str, Any]:
+        """Borders less each value the model does not take."""
+        out, dropped = border_rules.clean(found)
+        for _ in range(dropped):
+            self._lose()
+        return out
+
+    def _run_style(self, r_pr: ET.Element | None) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """What a run is set in once its styles are counted, and what of that it says itself.
+        None without a styles part."""
+        if self._sheet is None:
+            return None
+        direct = self._sheet.r_pr(r_pr)
+        named = _w_attr(_first_child_by_name(r_pr, "rStyle"), "val")
+        return self._sheet.run(self._para["style"], named, self._cell_style["r"], self._cell_style["key"], direct), direct
+
+    def _styled_run(
+        self, props: dict[str, Any], look: tuple[dict[str, Any], dict[str, Any]] | None, link: str | None, text: str = ""
+    ) -> dict[str, Any]:
+        """A run's own properties, plus what its styles give it where the writer's own styles
+        would not. A value the run states itself is kept as it is; a flag is False only where
+        the writer's style would turn it on."""
+        props = {key: value for key, value in props.items() if key != _STYLED}
+        if look is None or self._own is None:
+            return {key: value for key, value in props.items() if value is not False}
+        styled, direct = look
+
+        font = styled.get("font", style_sheet.FONT)
+        if "font" in props and props["font"] != direct.get("font"):
+            del props["font"]  # the theme's face, not the one written beside it
+        if not props.get("code") and "font" not in props and font != self._default_font and font.lower() in MONO_FONTS:
+            props["code"] = True
+        code = bool(props.get("code"))
+        was = self._own.run(self._para["as"], "InlineCode" if code else "Hyperlink" if link else None)
+
+        for flag, key in (("bold", "b"), ("italic", "i"), ("underline", "u"), ("strike", "strike"), ("smallCaps", "smallCaps")):
+            on = styled.get("u", "none") != "none" if key == "u" else styled.get(key, False)
+            unasked = was.get("u", "none") != "none" if key == "u" else was.get(key, False)
+            # A header cell's text is bold in the file as well, so it says so either way.
+            forced = flag == "bold" and self._para["bold"]
+            if on and (not unasked or forced or props.get(flag)):
+                props[flag] = True
+            elif not on and (unasked or forced):
+                props[flag] = False
+            else:
+                props.pop(flag, None)
+        if "color" not in props and styled.get("color", "") != was.get("color", ""):
+            props["color"] = "#" + (styled.get("color") or "000000")
+        if "highlight" not in props and "hl" not in direct and "shd" not in direct:
+            fill = styled.get("hl") or styled.get("shd") or ""
+            if fill != "" and fill != was.get("shd", ""):
+                props["highlight"] = "#" + fill
+        size = styled.get("sz", style_sheet.SIZE)
+        if "size" not in props and size != was["sz"]:
+            props["size"] = _points_from(size, 2)
+        if not code and "font" not in props and font != was["font"]:
+            props["font"] = font
+        if "letterSpacing" not in props and styled.get("spacing", 0) != 0:
+            props["letterSpacing"] = _points_from(styled["spacing"], 20)
+
+        if (
+            self._lost is None
+            and php_trim(text) != ""
+            and (
+                any(styled.get(key) for key in ("caps", "vanish", "dstrike", "effect"))
+                or styled.get("u", "none") not in ("none", "single")
+                or styled.get("vertAlign", "baseline") != "baseline"
+                or styled.get("position", 0) != 0
+                or styled.get("w", 100) != 100
+            )
+        ):
+            self._para_lost["run-style-dropped"] = None
+        return props
 
     # ─── Archive ─────────────────────────────────────────────────────────
 
@@ -1145,6 +1488,7 @@ class DocxReader:
         self._comments = DocxComments.load(archive, rels_xml)
 
         numbering_xml = archive.read("word/numbering.xml")
+        self._levels = {}
         self._numbering = (
             self._parse_numbering(numbering_xml) if numbering_xml is not None else {}
         )
@@ -1160,6 +1504,10 @@ class DocxReader:
         )
         self._even_and_odd_headers = settings_xml is not None and _settings_even_and_odd(settings_xml)
         self._styles_xml = archive.read("word/styles.xml")
+        theme = _rel_target_of_type(rels_xml, "theme") if self._styles_xml is not None and rels_xml is not None else None
+        self._theme_xml = (
+            archive.read(theme.lstrip("/") if theme.startswith("/") else "word/" + theme.replace("\\", "/")) if theme is not None else None
+        )
 
         self._media = {}
         self._band_parts = {}
@@ -1314,11 +1662,13 @@ class DocxReader:
         self._rev_arrival = self._rev_departure = self._run_format = None
         self._open_moves = {"from": _MoveRanges(), "to": _MoveRanges()}
         self._in_footnote, self._in_text_box, self._box_spill, self._open_note = True, False, [], footnote_id
+        leave = self._enter("FootnoteText")
         try:
             return self._without_refused_in_footnote(self._parse_block_container(self._footnote_nodes[footnote_id]))
         finally:
             for name, value in saved:
                 setattr(self, name, value)
+            leave()
 
     def _without_refused_in_footnote(self, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """A footnote's blocks without what a footnote cannot hold, at any depth (a page
@@ -1454,7 +1804,7 @@ class DocxReader:
             rev["format"] = self._run_format
         return {**run, "revision": rev} if rev else run
 
-    def _format_entry(self, r_pr: ET.Element | None) -> dict[str, Any] | None:
+    def _format_entry(self, r_pr: ET.Element | None, link: str | None) -> dict[str, Any] | None:
         """A w:rPr's w:rPrChange as a format entry, `from` holding the old properties as
         model run keys."""
         change = _first_child_by_name(r_pr, "rPrChange")
@@ -1462,11 +1812,10 @@ class DocxReader:
             return None
         old = _first_child_by_name(change, "rPr")
         outer, self._lost = self._lost, 0
-        props = self._parse_run_properties(old) if old is not None else {}
+        props = self._styled_run(self._parse_run_properties(old) if old is not None else {}, self._run_style(old), link)
         lost, self._lost = self._lost, outer
-        flags = {key: True for key in revisions.FLAGS if props.get(key)}
-        rest = {key: props[key] for key in revisions.RUN_FORMAT_KEYS if key not in revisions.FLAGS and key in props}
-        return {**self._revision_entry(change), "from": self._sound_from({**flags, **rest}, lost)}
+        from_ = {key: props[key] for key in revisions.RUN_FORMAT_KEYS if key in props}
+        return {**self._revision_entry(change), "from": self._sound_from(from_, lost)}
 
     def _sound_from(self, old: dict[str, Any], lost: int) -> dict[str, Any]:
         """Old formatting without what a change's `from` does not take (a negative indent, a
@@ -1500,9 +1849,9 @@ class DocxReader:
             if old_style != style or (_first_child_by_name(old, "numPr") is None) != (_first_child_by_name(p_pr, "numPr") is None):
                 self._rev_unkept += 1  # a style or list change: the model keeps the paragraph as it is now
             entry = self._revision_entry(change)
-            align = _ALIGNMENTS.get(_w_attr(_first_child_by_name(old, "jc"), "val") or "")
+            align = self._align_of(old)
             outer, self._lost = self._lost, 0
-            props = _parse_paragraph_properties(old, self._lose)
+            props = self._paragraph_properties(old)
             lost, self._lost = self._lost, outer
             entry["from"] = self._sound_from({**({"align": align} if align is not None else {}), **props}, lost)
             rev["format"] = entry
@@ -1555,27 +1904,34 @@ class DocxReader:
                 }
         return rels
 
-    @staticmethod
-    def _parse_numbering(xml: bytes) -> dict[int, bool]:
+    def _parse_numbering(self, xml: bytes) -> dict[int, bool]:
         """numbering.xml -> numId => ordered bool, from the level-0 numFmt of
-        the referenced abstract numbering. Unknown numIds read as unordered."""
+        the referenced abstract numbering. Unknown numIds read as unordered. Each
+        level's own paragraph properties go to `_levels`."""
         root = _parse_xml(xml)
         if root is None:
             return {}
 
         abstract_ordered: dict[str, bool] = {}
+        abstract_levels: dict[str, dict[str, dict[str, Any]]] = {}
         for node in list(root):
             if _local(node.tag) != "abstractNum":
                 continue
             abstract_id = _w_attr(node, "abstractNumId")
-            is_ordered = False
+            is_ordered: bool | None = None
+            levels: dict[str, dict[str, Any]] = {}
             for lvl in list(node):
-                if _local(lvl.tag) == "lvl" and _w_attr(lvl, "ilvl") == "0":
+                if _local(lvl.tag) != "lvl":
+                    continue
+                ilvl = _w_attr(lvl, "ilvl") or ""
+                if ilvl == "0" and is_ordered is None:
                     fmt = _first_child_by_name(lvl, "numFmt")
                     is_ordered = fmt is not None and _w_attr(fmt, "val") in _ORDERED_FORMATS
-                    break
+                if ilvl not in levels:
+                    levels[ilvl] = style_sheet.p_pr(_first_child_by_name(lvl, "pPr"))
             if abstract_id is not None:
-                abstract_ordered[abstract_id] = is_ordered
+                abstract_ordered[abstract_id] = is_ordered or False
+                abstract_levels[abstract_id] = levels
 
         mapping: dict[int, bool] = {}
         for node in list(root):
@@ -1586,6 +1942,7 @@ class DocxReader:
             abstract_id = _w_attr(ref, "val") if ref is not None else None
             if num_id is not None:
                 mapping[_int_of(num_id)] = abstract_ordered.get(abstract_id or "", False)
+                self._levels[_int_of(num_id)] = abstract_levels.get(abstract_id or "", {})
         return mapping
 
     # ─── Block-level parsing ─────────────────────────────────────────────
@@ -1711,7 +2068,7 @@ class DocxReader:
             if name != "p":
                 continue  # unknown body-level construct -- skip
 
-            p = self._parse_paragraph_node(node)
+            p = self._parse_paragraph_node(node, inside_quote)
             # A column break is a block only where the model can hold one: a body
             # paragraph or heading at the top level, in a section it reads with columns.
             # Anywhere else it stays the newline it reads as, so the words either side
@@ -1735,6 +2092,9 @@ class DocxReader:
                 flush_all()
                 blocks.extend(p["leading"])
 
+            if p["breakBefore"] and (p["numPr"] is not None or p["style"] == "CodeBlock" or p["style"] == "Quote" and not inside_quote):
+                self._note_once(self._shape_where, "layout-not-preserved")  # nothing breaks inside a list, code or a quote
+
             # Lists group before style handling -- numPr wins.
             if p["numPr"] is not None:
                 flush_code()
@@ -1744,7 +2104,8 @@ class DocxReader:
                 # A change of orderedness at the top level starts a new list.
                 if pending_list and ilvl == 0 and pending_list[0]["ordered"] != ordered:
                     flush_list()
-                item = {"ilvl": ilvl, "ordered": ordered, "runs": p["runs"]}
+                own = {**({"align": p["align"]} if p["align"] is not None else {}), **p["props"]}
+                item = {"ilvl": ilvl, "ordered": ordered, "runs": p["runs"], "props": own}
                 mark = {k: v for k, v in (p["revision"] or {}).items() if k in revisions.ITEM_KINDS}
                 if mark and self._preserving() and not revisions.has_text(p):
                     self._rev_unkept += len(mark)  # an empty item's mark is accepted
@@ -1773,6 +2134,7 @@ class DocxReader:
                 para: dict[str, Any] = {"type": "paragraph", "runs": p["runs"]}
                 if p["align"] is not None:
                     para["align"] = p["align"]
+                para.update(p["props"])
                 if p["revision"] is not None and (not self._preserving() or revisions.has_text(p)):
                     para["revision"] = p["revision"]
                 elif p["revision"] is not None:
@@ -1786,6 +2148,8 @@ class DocxReader:
 
             if top_level and p["style"] == "Title" and self._title is None:
                 self._title = _plain_text(self._flattened(p))
+                if self._sheet is not None:
+                    self._note_once(self._shape_where, "layout-not-preserved")  # the title is kept, but no longer stands on the page
                 continue
 
             # Images render as their own blocks; text in the same paragraph
@@ -1803,13 +2167,13 @@ class DocxReader:
                 else:
                     self._rev_unkept += len(p["revision"])  # a paragraph the model does not keep: no text
 
-            level = None
-            if p["style"] is not None:
-                match = _HEADING_STYLE.match(p["style"])
-                if match is not None:
-                    level = min(int(match.group(1)), 6)
-            if level is None and p["outlineLvl"] is not None:
-                level = max(1, min(p["outlineLvl"] + 1, 6))
+            level = p["level"]
+            if p["breakBefore"]:
+                # A page break block, where the model takes one and there is not one already.
+                if not top_level or self._in_band or self._in_footnote or self._in_text_box:
+                    self._note_once(self._shape_where, "layout-not-preserved")
+                elif blocks and blocks[-1]["type"] != "pageBreak" and (has_text or p["images"]):
+                    blocks.append({"type": "pageBreak"})
 
             if split:
                 # The paragraph between breaks, each break a block. The paragraph mark ends
@@ -1895,7 +2259,7 @@ class DocxReader:
         cut = self._cut_at(p, at, before)
         if cut is None:
             return []
-        read = self._parse_paragraph_node(cut)
+        read = self._parse_paragraph_node(cut, plain=True)
         if _plain_text(read["runs"]) == "" and not _has_note(read["runs"]) and (read["images"] or not read["runs"]):
             return read["images"]
         para: dict[str, Any] = {"type": "paragraph", "runs": read["runs"]}
@@ -1991,12 +2355,11 @@ class DocxReader:
             return []
 
         if tag == SDT_TAG_QUOTE:
-            return [
-                {
-                    "type": "quote",
-                    "blocks": self._parse_block_container(content, False, True),
-                }
-            ]
+            leave = self._enter("Quote", cell=self._cell_style)
+            try:
+                return [{"type": "quote", "blocks": self._parse_block_container(content, False, True)}]
+            finally:
+                leave()
 
         # Code: one line per direct w:p child; language from the tag suffix.
         lines: list[str] = []
@@ -2011,9 +2374,10 @@ class DocxReader:
         block["text"] = "\n".join(lines)
         return [block]
 
-    def _parse_paragraph_node(self, p: ET.Element) -> dict[str, Any]:
+    def _parse_paragraph_node(self, p: ET.Element, inside_quote: bool = False, plain: bool = False) -> dict[str, Any]:
+        """`plain`: only what is left of a paragraph round something else is wanted, as an
+        ordinary one."""
         style: str | None = None
-        align: str | None = None
         outline_lvl: int | None = None
         num_pr: tuple[int, int] | None = None
         bottom_border = False
@@ -2024,9 +2388,6 @@ class DocxReader:
             style_node = _first_child_by_name(p_pr, "pStyle")
             if style_node is not None:
                 style = _w_attr(style_node, "val")
-            jc = _first_child_by_name(p_pr, "jc")
-            if jc is not None:
-                align = _ALIGNMENTS.get(_w_attr(jc, "val") or "")
             outline = _first_child_by_name(p_pr, "outlineLvl")
             if outline is not None:
                 value = _w_attr(outline, "val")
@@ -2051,6 +2412,9 @@ class DocxReader:
             p_bdr = _first_child_by_name(p_pr, "pBdr")
             if p_bdr is not None and _first_child_by_name(p_bdr, "bottom") is not None:
                 bottom_border = True
+
+        look, level, num_pr = self._enter_paragraph(p, num_pr, outline_lvl, inside_quote, plain)
+        align = self._align_of(p_pr)
 
         # Pre-0.2.0 code-language bookmark convention (`LastWordCode_{lang}`) --
         # kept for back-compat; the canonical slot is the sdt tag.
@@ -2088,7 +2452,14 @@ class DocxReader:
         # A field still capturing at the paragraph's end: its text, as text.
         runs.extend({"text": "".join(f["text"])} for f in state["fields"] if f["token"] is not None and f["text"])
         runs = _resolve_bookmarks(runs)
-        props = _parse_paragraph_properties(p_pr, self._lose)
+        props = self._paragraph_properties(p_pr)
+        text = _plain_text(runs)
+        if look.get("tabs") and "\t" in text:
+            self._para_lost["layout-not-preserved"] = None  # tab stops: Word's own are used
+        if php_trim(text) != "":
+            for kind in self._para_lost:
+                self._note_once(self._shape_where, kind)
+        self._para_lost = {}
 
         # The runs between column breaks, for a paragraph that splits there; and the runs
         # with each break a newline, for one that cannot.
@@ -2104,7 +2475,8 @@ class DocxReader:
             "style": style,
             "align": align,
             "props": props,
-            "outlineLvl": outline_lvl,
+            "level": level,
+            "breakBefore": look.get("pageBreakBefore", False),
             "numPr": num_pr,
             "bottomBorder": bottom_border,
             "pageBreak": state["pageBreak"],
@@ -2372,9 +2744,11 @@ class DocxReader:
         self._in_text_box = True
         self._content_width = inner_twips(shape)
         self._rev_arrival = self._rev_departure = self._run_format = None
+        leave = self._enter("Normal")
         try:
             blocks = self._parse_block_container(content)
         finally:
+            leave()
             self._in_text_box, self._content_width, self._rev_arrival, self._rev_departure, self._run_format = saved
         return shapes.flatten_list(blocks)
 
@@ -2405,7 +2779,8 @@ class DocxReader:
         r_pr = _first_child_by_name(r, "rPr")
         if r_pr is not None:
             props = self._parse_run_properties(r_pr)
-        self._run_format = self._format_entry(r_pr) if self._preserving() else None
+        props[_STYLED] = self._run_style(r_pr)
+        self._run_format = self._format_entry(r_pr, link) if self._preserving() else None
         deleted = self._rev_departure is not None
 
         out: list[dict[str, Any]] = []
@@ -2524,10 +2899,11 @@ class DocxReader:
 
     def _run_from(self, text: str, props: dict[str, Any], link: str | None, r: ET.Element) -> dict[str, Any]:
         """A model run from text and its run properties, read from `r`."""
+        props = self._styled_run(props, props.get(_STYLED), link, text)
         run: dict[str, Any] = {"text": text}
         for flag in ("bold", "italic", "underline", "strike", "code", "smallCaps"):
-            if props.get(flag):
-                run[flag] = True
+            if flag in props:
+                run[flag] = props[flag]
         if link is not None and link != "":
             run["link"] = link
         # Every non-boolean run property, listed once. A key missing from here
@@ -2633,6 +3009,16 @@ class DocxReader:
                     raw = _w_attr(col_node, "w")
                     grid.append(php_int(raw) if is_numeric(raw) else 0)
 
+        # What the table's style gives it. A table style is read for what the model holds:
+        # borders, cell margins, and by part of the table (the header row, the first column,
+        # the bands) shading and text. Lines a part draws are not.
+        style: dict[str, Any] | None = None
+        look: set[str] = set()
+        if self._sheet is not None:
+            style = self._sheet.table(_w_attr(_first_child_by_name(tbl_pr, "tblStyle"), "val"))
+            look = _table_look(_first_child_by_name(tbl_pr, "tblLook"))
+        approximated = style is not None and style["lines"] and bool(look)
+
         if tbl_pr is not None:
             tbl_w = _first_child_by_name(tbl_pr, "tblW")
             if tbl_w is not None and _w_attr(tbl_w, "type") == "pct":
@@ -2645,12 +3031,25 @@ class DocxReader:
             jc = _first_child_by_name(tbl_pr, "jc")
             if jc is not None and _w_attr(jc, "val") in ("center", "right"):
                 table["align"] = _w_attr(jc, "val")
-            borders = _parse_borders(_first_child_by_name(tbl_pr, "tblBorders"), TABLE_EDGES, self._lose)
-            if borders is not None and not _is_default_table_borders(borders):
-                table["borders"] = borders
-            padding = _parse_sides(_first_child_by_name(tbl_pr, "tblCellMar"))
-            if padding is not None and not _is_default_cell_margins(padding):
-                table["cellPadding"] = padding
+        own_borders, own_margins = _first_child_by_name(tbl_pr, "tblBorders"), _first_child_by_name(tbl_pr, "tblCellMar")
+        if style is None:
+            borders = _parse_borders(own_borders, TABLE_EDGES, self._lose)
+            padding = _parse_sides(own_margins)
+        else:
+            drawn: dict[str, Any] = {}
+            for edge in TABLE_EDGES:
+                node = _first_child_by_name(own_borders, edge)
+                border = _parse_border_edge(style["borders"].get(edge) if node is None else node, self._lose)
+                if border is not None:
+                    drawn[edge] = border
+            # No lines at all is something the writer has to be told.
+            borders = self._sound_borders(drawn) or {"top": {"style": "none"}}
+            margins = {**dict.fromkeys(BOX_EDGES, 0), **style["margins"], **style_sheet.margins(own_margins)}
+            padding = {side: _points_from(w, 20) for side, w in margins.items()}
+        if borders is not None and not _is_default_table_borders(borders):
+            table["borders"] = borders
+        if padding is not None and not _is_default_cell_margins(padding):
+            table["cellPadding"] = padding
 
         # Weights are only surfaced when the grid is NOT what an equal split
         # would have produced -- compared against the split the writer computes,
@@ -2666,6 +3065,7 @@ class DocxReader:
         # state.
         laid: list[list[dict[str, Any]]] = []
         headers: list[bool] = []
+        row_count = sum(1 for node in tbl if _local(node.tag) == "tr")
         for node in list(tbl):
             if _local(node.tag) != "tr":
                 continue
@@ -2691,17 +3091,25 @@ class DocxReader:
 
                 cell: dict[str, Any] | None = None
                 if v_merge != "continue":
-                    cell = {
-                        "blocks": self._parse_block_container(tc, False, inside_quote)
-                    }
+                    part: dict[str, Any] | None = None
+                    if style is not None:
+                        part = _table_part(style, look, len(laid), row_count, col, col + span >= max(1, len(grid)))
+                    leave = self._enter("Normal", header, part)
+                    try:
+                        cell = {"blocks": self._parse_block_container(tc, False, inside_quote)}
+                    finally:
+                        leave()
+                    shd = _first_child_by_name(tc_pr, "shd")
+                    fill = _hex(_w_attr(shd, "fill"), self._lose) if shd is not None else None
+                    if shd is None and part is not None and part["shd"] != "":
+                        fill = "#" + part["shd"]
+                    # A header row's grey came FROM `header`, so it is
+                    # attributable and not surfaced. Any other fill is the
+                    # author's.
+                    if fill is not None and not (header and fill == "#" + HEADER_FILL):
+                        cell["shading"] = fill
+                    approximated = approximated or header and fill is None and style is not None  # the writer makes it grey
                     if tc_pr is not None:
-                        shd = _first_child_by_name(tc_pr, "shd")
-                        fill = _hex(_w_attr(shd, "fill"), self._lose) if shd is not None else None
-                        # A header row's grey came FROM `header`, so it is
-                        # attributable and not surfaced. Any other fill is the
-                        # author's.
-                        if fill is not None and not (header and fill == "#" + HEADER_FILL):
-                            cell["shading"] = fill
                         cell_borders = _parse_borders(
                             _first_child_by_name(tc_pr, "tcBorders"), BOX_EDGES, self._lose
                         )
@@ -2723,6 +3131,9 @@ class DocxReader:
                 slots.append({"col": col, "span": span, "vMerge": v_merge, "cell": cell})
                 col += span
             laid.append(slots)
+
+        if approximated:
+            self._lose()
 
         # Pass 2: fold each run of continuations back into the cell that
         # started it. The next restart in a column ends the run, so this is linear.
@@ -3209,7 +3620,7 @@ def _assemble_list(entries: list[dict[str, Any]]) -> dict[str, Any]:
                 stack.append(last["children"])
                 parent = stack[-1]
             # …unless there is no parent item yet, in which case stay put.
-        parent.append({key: entry[key] for key in ("runs", "revision") if key in entry})
+        parent.append({"runs": entry["runs"], **entry["props"], **({"revision": entry["revision"]} if "revision" in entry else {})})
 
     return block
 
@@ -3485,6 +3896,10 @@ def _first_descendant_by_name(parent: ET.Element, local_name: str) -> ET.Element
             return node
         stack.extend(list(node)[::-1])
     return None
+
+
+def _style_id_of(p: ET.Element) -> str | None:
+    return _w_attr(_first_child_by_name(_first_child_by_name(p, "pPr"), "pStyle"), "val")
 
 
 def _w_attr(el: ET.Element | None, name: str) -> str | None:

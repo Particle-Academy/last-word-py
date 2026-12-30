@@ -506,6 +506,32 @@ works with any agent loop, and is the same text as the PHP and Node packages'
 `agent-guide/professional-documents.md` (shipped here as
 `last_word/agent_guide.md`).
 
+## Formatting from styles (reading a .docx)
+
+- `read()` resolves the document defaults, theme fonts and paragraph, character,
+  table and list styles, and returns a value only where it differs from what the
+  writer uses unasked. A read document written back looks like the file.
+- **`bold`, `italic`, `underline` and `keepNext` can be `False`**, where the
+  writer's own style is on (a heading, a quote, a link, a header row). Test for
+  true, never for the key being there. Written, `False` wins over the style.
+- To give a read document YOUR look, drop the formatting keys from its runs and
+  blocks, and `defaultFont` and `defaultSize`; then write it, with a `template` if
+  you have one. With them left in, the file's own look wins over the template's.
+- **Still lost, and counted in `unrepresented`:**
+  - `run-style-dropped`: all caps, hidden text, super- and subscript, raised or
+    stretched text, double strike, outline, shadow, any underline but a single
+    one; in a one-line header or footer, all but size and colour.
+  - `layout-not-preserved`: first-line and hanging indents, tab stops, numbers on
+    headings, a style's page break inside a list, quote, code or cell; exact line
+    heights and automatic spacing are brought to the nearest value. A title typed in
+    the text of a file without a title property becomes `title`, off the page.
+  - `format-approximated`: lines only a part of a table style draws; a header row
+    without shading, which is written grey.
+- **Still lost without a report:** empty paragraphs (an empty cell takes the
+  writer's height), the gap between a paragraph border and its text, the look of
+  code blocks, bullet characters and number formats, a table narrower than the
+  text without a set width, frames, and the style names themselves.
+
 ## Traps
 
 - **Invalid input raises `last_word.SchemaException`**, carrying the same

@@ -1,0 +1,1236 @@
+{
+  "about": "Parts of small .docx files whose look comes from styles.xml, and what read() makes of each. Shared by last-word (PHP, normative), last-word-js and last-word-py, byte for byte.",
+  "cases": [
+    {
+      "name": "heading and body set by their styles",
+      "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:rPr><w:rFonts w:ascii=\"Liberation Serif\" w:hAnsi=\"Liberation Serif\" w:cs=\"Liberation Serif\"/><w:sz w:val=\"24\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:rFonts w:ascii=\"Liberation Sans\" w:hAnsi=\"Liberation Sans\" w:cs=\"Liberation Sans\"/><w:b/><w:sz w:val=\"36\"/></w:rPr></w:style>",
+      "body": "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Report</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">Body</w:t></w:r></w:p><w:p><w:r><w:rPr><w:i/></w:rPr><w:t xml:space=\"preserve\">More</w:t></w:r></w:p>",
+      "read": {
+        "defaultFont": "Liberation Serif",
+        "defaultSize": 12,
+        "blocks": [
+          {
+            "type": "heading",
+            "level": 1,
+            "runs": [
+              {
+                "text": "Report",
+                "font": "Liberation Sans"
+              }
+            ],
+            "lineHeight": 1
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "Body"
+              }
+            ],
+            "spaceAfter": 0,
+            "lineHeight": 1
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "More",
+                "italic": true
+              }
+            ],
+            "spaceAfter": 0,
+            "lineHeight": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "a chain of styles, the nearest wins",
+      "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Base\"><w:name w:val=\"Base\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:spacing w:before=\"100\" w:after=\"100\"/><w:jc w:val=\"center\"/></w:pPr><w:rPr><w:color w:val=\"112233\"/><w:sz w:val=\"30\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Middle\"><w:name w:val=\"Middle\"/><w:basedOn w:val=\"Base\"/><w:pPr><w:spacing w:after=\"300\"/></w:pPr><w:rPr><w:i/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Leaf\"><w:name w:val=\"Leaf\"/><w:basedOn w:val=\"Middle\"/><w:pPr><w:jc w:val=\"left\"/></w:pPr><w:rPr><w:sz w:val=\"26\"/></w:rPr></w:style>",
+      "body": "<w:p><w:pPr><w:pStyle w:val=\"Leaf\"/></w:pPr><w:r><w:t xml:space=\"preserve\">leaf</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Middle\"/></w:pPr><w:r><w:t xml:space=\"preserve\">middle</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Leaf\"/><w:spacing w:before=\"0\"/></w:pPr><w:r><w:rPr><w:color w:val=\"445566\"/><w:i w:val=\"0\"/></w:rPr><w:t xml:space=\"preserve\">own</w:t></w:r></w:p>",
+      "read": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "leaf",
+                "italic": true,
+                "color": "#112233",
+                "size": 13
+              }
+            ],
+            "spaceBefore": 5,
+            "spaceAfter": 15
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "middle",
+                "italic": true,
+                "color": "#112233",
+                "size": 15
+              }
+            ],
+            "align": "center",
+            "spaceBefore": 5,
+            "spaceAfter": 15
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "own",
+                "color": "#445566",
+                "size": 13
+              }
+            ],
+            "spaceBefore": 0,
+            "spaceAfter": 15
+          }
+        ]
+      }
+    },
+    {
+      "name": "defaults only, and none at all",
+      "styles": "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>",
+      "body": "<w:p><w:r><w:t xml:space=\"preserve\">x</w:t></w:r></w:p><w:p><w:pPr><w:spacing w:after=\"160\"/></w:pPr><w:r><w:rPr><w:sz w:val=\"28\"/></w:rPr><w:t xml:space=\"preserve\">own</w:t></w:r></w:p>",
+      "read": {
+        "defaultFont": "Times New Roman",
+        "defaultSize": 10,
+        "blocks": [
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "x"
+              }
+            ],
+            "spaceAfter": 0,
+            "lineHeight": 1
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "own",
+                "size": 14
+              }
+            ],
+            "spaceAfter": 8,
+            "lineHeight": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "theme fonts",
+      "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:asciiTheme=\"minorHAnsi\" w:hAnsiTheme=\"minorHAnsi\"/><w:sz w:val=\"24\"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:rFonts w:asciiTheme=\"majorHAnsi\"/><w:color w:val=\"0F4761\"/><w:sz w:val=\"40\"/></w:rPr></w:style>",
+      "body": "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t xml:space=\"preserve\">H</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">b</w:t></w:r></w:p><w:p><w:r><w:rPr><w:rFonts w:ascii=\"Old\" w:asciiTheme=\"majorAscii\"/></w:rPr><w:t xml:space=\"preserve\">major</w:t></w:r></w:p>",
+      "theme": "<a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" name=\"t\"><a:themeElements><a:fontScheme name=\"f\"><a:majorFont><a:latin typeface=\"Aptos Display\"/></a:majorFont><a:minorFont><a:latin typeface=\"Aptos\"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>",
+      "read": {
+        "defaultFont": "Aptos",
+        "defaultSize": 12,
+        "blocks": [
+          {
+            "type": "heading",
+            "level": 1,
+            "runs": [
+              {
+                "text": "H",
+                "bold": false,
+                "color": "#0F4761",
+                "size": 20,
+                "font": "Aptos Display"
+              }
+            ],
+            "lineHeight": 1
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "b"
+              }
+            ],
+            "spaceAfter": 0,
+            "lineHeight": 1
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "major",
+                "font": "Aptos Display"
+              }
+            ],
+            "spaceAfter": 0,
+            "lineHeight": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "character styles, and the one linked to a paragraph style",
+      "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:link w:val=\"Heading1Char\"/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/><w:color w:val=\"2F5496\"/><w:sz w:val=\"32\"/></w:rPr></w:style><w:style w:type=\"character\" w:styleId=\"Heading1Char\"><w:name w:val=\"Heading 1 Char\"/><w:link w:val=\"Heading1\"/><w:rPr><w:b/><w:color w:val=\"2F5496\"/><w:sz w:val=\"32\"/></w:rPr></w:style><w:style w:type=\"character\" w:styleId=\"Strong\"><w:name w:val=\"Strong\"/><w:rPr><w:b/></w:rPr></w:style><w:style w:type=\"character\" w:styleId=\"Loud\"><w:name w:val=\"Loud\"/><w:basedOn w:val=\"Strong\"/><w:rPr><w:shd w:val=\"clear\" w:fill=\"FFEE00\"/><w:spacing w:val=\"20\"/></w:rPr></w:style>",
+      "body": "<w:p><w:r><w:rPr><w:rStyle w:val=\"Heading1Char\"/></w:rPr><w:t xml:space=\"preserve\">a </w:t></w:r><w:r><w:rPr><w:rStyle w:val=\"Strong\"/></w:rPr><w:t xml:space=\"preserve\">b </w:t></w:r><w:r><w:rPr><w:rStyle w:val=\"Loud\"/></w:rPr><w:t xml:space=\"preserve\">c </w:t></w:r><w:r><w:rPr><w:rStyle w:val=\"Heading1\"/></w:rPr><w:t xml:space=\"preserve\">d</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:rPr><w:rStyle w:val=\"Strong\"/></w:rPr><w:t xml:space=\"preserve\">bold off in a bold heading </w:t></w:r><w:r><w:rPr><w:rStyle w:val=\"Strong\"/><w:b/></w:rPr><w:t xml:space=\"preserve\">on</w:t></w:r></w:p>",
+      "read": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "a ",
+                "bold": true,
+                "color": "#2F5496",
+                "size": 16
+              },
+              {
+                "text": "b ",
+                "bold": true
+              },
+              {
+                "text": "c ",
+                "bold": true,
+                "highlight": "#FFEE00",
+                "letterSpacing": 1
+              },
+              {
+                "text": "d",
+                "bold": true,
+                "color": "#2F5496",
+                "size": 16
+              }
+            ]
+          },
+          {
+            "type": "heading",
+            "level": 1,
+            "runs": [
+              {
+                "text": "bold off in a bold heading ",
+                "bold": false,
+                "color": "#2F5496",
+                "size": 16
+              },
+              {
+                "text": "on",
+                "bold": true,
+                "color": "#2F5496",
+                "size": 16
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "what the writer adds unasked is said when it is not there",
+      "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:outlineLvl w:val=\"1\"/></w:pPr><w:rPr><w:sz w:val=\"32\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Quote\"><w:name w:val=\"Quote\"/><w:basedOn w:val=\"Normal\"/></w:style><w:style w:type=\"character\" w:styleId=\"Hyperlink\"><w:name w:val=\"Hyperlink\"/><w:rPr><w:color w:val=\"0563C1\"/><w:u w:val=\"single\"/></w:rPr></w:style>",
+      "body": "<w:p><w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr><w:r><w:t xml:space=\"preserve\">light</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Quote\"/></w:pPr><w:r><w:t xml:space=\"preserve\">upright</w:t></w:r></w:p><w:p><w:hyperlink r:id=\"rIdL\"><w:r><w:t xml:space=\"preserve\">plain </w:t></w:r><w:r><w:rPr><w:rStyle w:val=\"Hyperlink\"/></w:rPr><w:t xml:space=\"preserve\">styled</w:t></w:r></w:hyperlink></w:p>",
+      "read": {
+        "blocks": [
+          {
+            "type": "heading",
+            "level": 2,
+            "runs": [
+              {
+                "text": "light",
+                "bold": false
+              }
+            ],
+            "spaceBefore": 0,
+            "spaceAfter": 8,
+            "keepNext": false
+          },
+          {
+            "type": "quote",
+            "blocks": [
+              {
+                "type": "paragraph",
+                "runs": [
+                  {
+                    "text": "upright",
+                    "italic": false,
+                    "color": "#000000"
+                  }
+                ],
+                "indentLeft": 0
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "plain ",
+                "underline": false,
+                "link": "https://example.com/",
+                "color": "#000000"
+              },
+              {
+                "text": "styled",
+                "link": "https://example.com/"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "headings by name and by outline level",
+      "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"berschrift1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"36\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Chapter\"><w:name w:val=\"Chapter\"/><w:basedOn w:val=\"berschrift1\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Contents\"><w:name w:val=\"TOC Heading\"/><w:basedOn w:val=\"berschrift1\"/><w:pPr><w:outlineLvl w:val=\"9\"/></w:pPr></w:style>",
+      "body": "<w:p><w:pPr><w:pStyle w:val=\"berschrift1\"/></w:pPr><w:r><w:t xml:space=\"preserve\">one</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Chapter\"/></w:pPr><w:r><w:t xml:space=\"preserve\">two</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Contents\"/></w:pPr><w:r><w:t xml:space=\"preserve\">not a heading</w:t></w:r></w:p><w:p><w:pPr><w:outlineLvl w:val=\"9\"/></w:pPr><w:r><w:t xml:space=\"preserve\">body</w:t></w:r></w:p>",
+      "read": {
+        "blocks": [
+          {
+            "type": "heading",
+            "level": 1,
+            "runs": [
+              {
+                "text": "one"
+              }
+            ]
+          },
+          {
+            "type": "heading",
+            "level": 1,
+            "runs": [
+              {
+                "text": "two"
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "not a heading",
+                "bold": true,
+                "size": 18
+              }
+            ],
+            "spaceBefore": 12,
+            "spaceAfter": 6,
+            "keepNext": true
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "body"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "lists set by a style",
+      "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"ListParagraph\"><w:name w:val=\"List Paragraph\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:contextualSpacing/></w:pPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"ListBullet\"><w:name w:val=\"List Bullet\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr><w:contextualSpacing/></w:pPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"ListNumber\"><w:name w:val=\"List Number\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"2\"/></w:numPr><w:spacing w:after=\"80\"/></w:pPr></w:style>",
+      "body": "<w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t xml:space=\"preserve\">a</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/></w:pPr><w:r><w:t xml:space=\"preserve\">b</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">between</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListNumber\"/></w:pPr><w:r><w:t xml:space=\"preserve\">one</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListNumber\"/></w:pPr><w:r><w:t xml:space=\"preserve\">two</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListBullet\"/><w:numPr><w:numId w:val=\"0\"/></w:numPr></w:pPr><w:r><w:t xml:space=\"preserve\">none</w:t></w:r></w:p>",
+      "numbering": "<w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"-\"/><w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/></w:pPr></w:lvl><w:lvl w:ilvl=\"1\"><w:start w:val=\"1\"/><w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"-\"/><w:pPr><w:ind w:left=\"1440\" w:hanging=\"360\"/></w:pPr></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId=\"1\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"-\"/><w:pPr><w:ind w:left=\"567\" w:hanging=\"567\"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num><w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/></w:num>",
+      "read": {
+        "blocks": [
+          {
+            "type": "list",
+            "items": [
+              {
+                "runs": [
+                  {
+                    "text": "a"
+                  }
+                ]
+              },
+              {
+                "runs": [
+                  {
+                    "text": "b"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "between"
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "ordered": true,
+            "items": [
+              {
+                "runs": [
+                  {
+                    "text": "one"
+                  }
+                ],
+                "spaceAfter": 4,
+                "indentLeft": 28.35
+              },
+              {
+                "runs": [
+                  {
+                    "text": "two"
+                  }
+                ],
+                "spaceAfter": 4,
+                "indentLeft": 28.35
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "none"
+              }
+            ]
+          }
+        ],
+        "unrepresented": [
+          {
+            "where": "/blocks",
+            "kind": "layout-not-preserved",
+            "count": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "list items that say how they are set",
+      "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"ListParagraph\"><w:name w:val=\"List Paragraph\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:contextualSpacing/></w:pPr></w:style>",
+      "body": "<w:p><w:pPr><w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t xml:space=\"preserve\">a</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"1\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t xml:space=\"preserve\">b</w:t></w:r></w:p><w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t xml:space=\"preserve\">c</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr><w:spacing w:before=\"60\" w:after=\"60\"/><w:contextualSpacing w:val=\"0\"/><w:jc w:val=\"both\"/></w:pPr><w:r><w:t xml:space=\"preserve\">d</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t xml:space=\"preserve\">e</w:t></w:r></w:p>",
+      "numbering": "<w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"-\"/><w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/></w:pPr></w:lvl><w:lvl w:ilvl=\"1\"><w:start w:val=\"1\"/><w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"-\"/><w:pPr><w:ind w:left=\"1440\" w:hanging=\"360\"/></w:pPr></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId=\"1\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"-\"/><w:pPr><w:ind w:left=\"567\" w:hanging=\"567\"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num><w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/></w:num>",
+      "read": {
+        "blocks": [
+          {
+            "type": "list",
+            "items": [
+              {
+                "runs": [
+                  {
+                    "text": "a"
+                  }
+                ],
+                "children": [
+                  {
+                    "runs": [
+                      {
+                        "text": "b"
+                      }
+                    ],
+                    "spaceAfter": 8
+                  }
+                ]
+              },
+              {
+                "runs": [
+                  {
+                    "text": "c"
+                  }
+                ],
+                "spaceAfter": 8
+              },
+              {
+                "runs": [
+                  {
+                    "text": "d"
+                  }
+                ],
+                "align": "justify",
+                "spaceBefore": 3,
+                "spaceAfter": 3
+              },
+              {
+                "runs": [
+                  {
+                    "text": "e"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "contextual spacing between paragraphs of one style",
+      "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Tight\"><w:name w:val=\"Tight\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:spacing w:before=\"120\" w:after=\"120\"/><w:contextualSpacing/></w:pPr></w:style>",
+      "body": "<w:p><w:r><w:t xml:space=\"preserve\">before</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Tight\"/></w:pPr><w:r><w:t xml:space=\"preserve\">a</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Tight\"/></w:pPr><w:r><w:t xml:space=\"preserve\">b</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Tight\"/></w:pPr><w:r><w:t xml:space=\"preserve\">c</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">after</w:t></w:r></w:p>",
+      "read": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "before"
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "a"
+              }
+            ],
+            "spaceBefore": 6,
+            "spaceAfter": 0
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "b"
+              }
+            ],
+            "spaceAfter": 0
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "c"
+              }
+            ],
+            "spaceAfter": 6
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "after"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "borders, shading, indents and a kept-together paragraph from a style",
+      "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Box\"><w:name w:val=\"Box\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:pBdr><w:top w:val=\"single\" w:sz=\"8\" w:color=\"FF0000\"/><w:left w:val=\"none\"/><w:bottom w:val=\"double\" w:sz=\"4\" w:color=\"auto\"/></w:pBdr><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"EEF2FF\"/><w:ind w:left=\"284\" w:right=\"142\"/></w:pPr></w:style>",
+      "body": "<w:p><w:pPr><w:pStyle w:val=\"Box\"/></w:pPr><w:r><w:t xml:space=\"preserve\">boxed</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Box\"/><w:pBdr><w:top w:val=\"nil\"/></w:pBdr><w:shd w:val=\"clear\" w:fill=\"auto\"/><w:ind w:left=\"0\"/></w:pPr><w:r><w:t xml:space=\"preserve\">own</w:t></w:r></w:p>",
+      "read": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "boxed"
+              }
+            ],
+            "indentLeft": 14.2,
+            "indentRight": 7.1,
+            "keepNext": true,
+            "shading": "#EEF2FF",
+            "borders": {
+              "top": {
+                "width": 1,
+                "color": "#FF0000"
+              },
+              "bottom": {
+                "style": "double",
+                "width": 0.5
+              }
+            }
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "own"
+              }
+            ],
+            "indentLeft": 0,
+            "indentRight": 7.1,
+            "keepNext": true,
+            "borders": {
+              "top": {
+                "style": "none"
+              },
+              "bottom": {
+                "style": "double",
+                "width": 0.5
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "monospace from a style is code, and a monospace document is not",
+      "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"character\" w:styleId=\"Verbatim\"><w:name w:val=\"Verbatim\"/><w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\" w:cs=\"Consolas\"/><w:sz w:val=\"18\"/></w:rPr></w:style>",
+      "body": "<w:p><w:r><w:t xml:space=\"preserve\">run </w:t></w:r><w:r><w:rPr><w:rStyle w:val=\"Verbatim\"/></w:rPr><w:t xml:space=\"preserve\">npm test</w:t></w:r></w:p>",
+      "read": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "run "
+              },
+              {
+                "text": "npm test",
+                "code": true,
+                "size": 9
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a document set in a monospace face",
+      "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Courier New\" w:hAnsi=\"Courier New\" w:cs=\"Courier New\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>",
+      "body": "<w:p><w:r><w:t xml:space=\"preserve\">typed</w:t></w:r></w:p>",
+      "read": {
+        "defaultFont": "Courier New",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "typed"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a page break before a chapter",
+      "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:pageBreakBefore/><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"36\"/></w:rPr></w:style>",
+      "body": "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t xml:space=\"preserve\">one</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">text</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t xml:space=\"preserve\">two</w:t></w:r></w:p><w:p><w:r><w:br w:type=\"page\"/></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t xml:space=\"preserve\">three</w:t></w:r></w:p>",
+      "read": {
+        "blocks": [
+          {
+            "type": "heading",
+            "level": 1,
+            "runs": [
+              {
+                "text": "one"
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "text"
+              }
+            ]
+          },
+          {
+            "type": "pageBreak"
+          },
+          {
+            "type": "heading",
+            "level": 1,
+            "runs": [
+              {
+                "text": "two"
+              }
+            ]
+          },
+          {
+            "type": "pageBreak"
+          },
+          {
+            "type": "heading",
+            "level": 1,
+            "runs": [
+              {
+                "text": "three"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "what the model cannot hold is reported",
+      "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Caps\"><w:name w:val=\"Caps\"/><w:basedOn w:val=\"Normal\"/><w:rPr><w:caps/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Exact\"><w:name w:val=\"Exact\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:spacing w:line=\"300\" w:lineRule=\"exact\"/><w:ind w:firstLine=\"360\"/></w:pPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Least\"><w:name w:val=\"Least\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:spacing w:line=\"200\" w:lineRule=\"atLeast\"/></w:pPr></w:style><w:style w:type=\"character\" w:styleId=\"Raised\"><w:name w:val=\"Raised\"/><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"2\"/></w:numPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/><w:outlineLvl w:val=\"0\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"36\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"Web\"><w:name w:val=\"Web\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:spacing w:before=\"100\" w:beforeAutospacing=\"1\" w:after=\"100\" w:afterAutospacing=\"1\"/></w:pPr></w:style>",
+      "body": "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t xml:space=\"preserve\">numbered</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Caps\"/></w:pPr><w:r><w:t xml:space=\"preserve\">caps</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Exact\"/></w:pPr><w:r><w:t xml:space=\"preserve\">exact</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Least\"/></w:pPr><w:r><w:t xml:space=\"preserve\">least</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Web\"/></w:pPr><w:r><w:t xml:space=\"preserve\">web</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">x</w:t></w:r><w:r><w:rPr><w:rStyle w:val=\"Raised\"/></w:rPr><w:t xml:space=\"preserve\">2</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Caps\"/></w:pPr><w:r><w:t xml:space=\"preserve\">  </w:t></w:r></w:p>",
+      "numbering": "<w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"-\"/><w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/></w:pPr></w:lvl><w:lvl w:ilvl=\"1\"><w:start w:val=\"1\"/><w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"-\"/><w:pPr><w:ind w:left=\"1440\" w:hanging=\"360\"/></w:pPr></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId=\"1\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"-\"/><w:pPr><w:ind w:left=\"567\" w:hanging=\"567\"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num><w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/></w:num>",
+      "read": {
+        "blocks": [
+          {
+            "type": "heading",
+            "level": 1,
+            "runs": [
+              {
+                "text": "numbered"
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "caps"
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "exact"
+              }
+            ],
+            "lineHeight": 1.138
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "least"
+              }
+            ],
+            "lineHeight": 1
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "web"
+              }
+            ],
+            "spaceBefore": 14,
+            "spaceAfter": 14
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "x2"
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "  "
+              }
+            ]
+          }
+        ],
+        "unrepresented": [
+          {
+            "where": "/blocks",
+            "kind": "layout-not-preserved",
+            "count": 3
+          },
+          {
+            "where": "/blocks",
+            "kind": "run-style-dropped",
+            "count": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "table text takes the table style",
+      "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"table\" w:default=\"1\" w:styleId=\"TableNormal\"><w:name w:val=\"Normal Table\"/><w:tblPr><w:tblCellMar><w:left w:w=\"108\" w:type=\"dxa\"/><w:right w:w=\"108\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr></w:style><w:style w:type=\"table\" w:styleId=\"TableGrid\"><w:name w:val=\"Table Grid\"/><w:basedOn w:val=\"TableNormal\"/><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:tblPr><w:tblBorders><w:top w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:left w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:bottom w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:right w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:insideH w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:insideV w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/></w:tblBorders></w:tblPr></w:style><w:style w:type=\"table\" w:styleId=\"Accent\"><w:name w:val=\"Grid Table 4 Accent 1\"/><w:basedOn w:val=\"TableNormal\"/><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:tblPr><w:tblStyleRowBandSize w:val=\"1\"/><w:tblBorders><w:top w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"8EAADB\"/><w:left w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"8EAADB\"/><w:bottom w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"8EAADB\"/><w:right w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"8EAADB\"/><w:insideH w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"8EAADB\"/><w:insideV w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"8EAADB\"/></w:tblBorders></w:tblPr><w:tblStylePr w:type=\"firstRow\"><w:rPr><w:b/><w:color w:val=\"FFFFFF\"/></w:rPr><w:tcPr><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"4472C4\"/></w:tcPr></w:tblStylePr><w:tblStylePr w:type=\"firstCol\"><w:rPr><w:b/></w:rPr></w:tblStylePr><w:tblStylePr w:type=\"band1Horz\"><w:tcPr><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"D9E2F3\"/></w:tcPr></w:tblStylePr></w:style>",
+      "body": "<w:tbl><w:tblPr><w:tblStyle w:val=\"TableGrid\"/><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblLook w:val=\"04A0\" w:firstRow=\"1\" w:lastRow=\"0\" w:firstColumn=\"1\" w:lastColumn=\"0\" w:noHBand=\"0\" w:noVBand=\"1\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"4680\"/><w:gridCol w:w=\"4680\"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t xml:space=\"preserve\">a</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\">b</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t xml:space=\"preserve\">between</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"4680\"/><w:gridCol w:w=\"4680\"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t xml:space=\"preserve\">no lines</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\">b</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t xml:space=\"preserve\">end</w:t></w:r></w:p>",
+      "read": {
+        "blocks": [
+          {
+            "type": "table",
+            "cellPadding": {
+              "top": 0,
+              "left": 5.4,
+              "bottom": 0,
+              "right": 5.4
+            },
+            "rows": [
+              {
+                "cells": [
+                  {
+                    "blocks": [
+                      {
+                        "type": "paragraph",
+                        "runs": [
+                          {
+                            "text": "a"
+                          }
+                        ],
+                        "spaceAfter": 0,
+                        "lineHeight": 1
+                      }
+                    ]
+                  },
+                  {
+                    "blocks": [
+                      {
+                        "type": "paragraph",
+                        "runs": [
+                          {
+                            "text": "b"
+                          }
+                        ],
+                        "spaceAfter": 0,
+                        "lineHeight": 1
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "between"
+              }
+            ]
+          },
+          {
+            "type": "table",
+            "borders": {
+              "top": {
+                "style": "none"
+              }
+            },
+            "cellPadding": {
+              "top": 0,
+              "left": 5.4,
+              "bottom": 0,
+              "right": 5.4
+            },
+            "rows": [
+              {
+                "cells": [
+                  {
+                    "blocks": [
+                      {
+                        "type": "paragraph",
+                        "runs": [
+                          {
+                            "text": "no lines"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "blocks": [
+                      {
+                        "type": "paragraph",
+                        "runs": [
+                          {
+                            "text": "b"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "end"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "the parts of a table style: header, first column, bands",
+      "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"table\" w:default=\"1\" w:styleId=\"TableNormal\"><w:name w:val=\"Normal Table\"/><w:tblPr><w:tblCellMar><w:left w:w=\"108\" w:type=\"dxa\"/><w:right w:w=\"108\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr></w:style><w:style w:type=\"table\" w:styleId=\"TableGrid\"><w:name w:val=\"Table Grid\"/><w:basedOn w:val=\"TableNormal\"/><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:tblPr><w:tblBorders><w:top w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:left w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:bottom w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:right w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:insideH w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:insideV w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/></w:tblBorders></w:tblPr></w:style><w:style w:type=\"table\" w:styleId=\"Accent\"><w:name w:val=\"Grid Table 4 Accent 1\"/><w:basedOn w:val=\"TableNormal\"/><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:tblPr><w:tblStyleRowBandSize w:val=\"1\"/><w:tblBorders><w:top w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"8EAADB\"/><w:left w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"8EAADB\"/><w:bottom w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"8EAADB\"/><w:right w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"8EAADB\"/><w:insideH w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"8EAADB\"/><w:insideV w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"8EAADB\"/></w:tblBorders></w:tblPr><w:tblStylePr w:type=\"firstRow\"><w:rPr><w:b/><w:color w:val=\"FFFFFF\"/></w:rPr><w:tcPr><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"4472C4\"/></w:tcPr></w:tblStylePr><w:tblStylePr w:type=\"firstCol\"><w:rPr><w:b/></w:rPr></w:tblStylePr><w:tblStylePr w:type=\"band1Horz\"><w:tcPr><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"D9E2F3\"/></w:tcPr></w:tblStylePr></w:style>",
+      "body": "<w:tbl><w:tblPr><w:tblStyle w:val=\"Accent\"/><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblLook w:val=\"04A0\" w:firstRow=\"1\" w:lastRow=\"0\" w:firstColumn=\"1\" w:lastColumn=\"0\" w:noHBand=\"0\" w:noVBand=\"1\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"4680\"/><w:gridCol w:w=\"4680\"/></w:tblGrid><w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p><w:r><w:t xml:space=\"preserve\">h1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\">h2</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t xml:space=\"preserve\">a</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\">b</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t xml:space=\"preserve\">c</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\">d</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t xml:space=\"preserve\">end</w:t></w:r></w:p>",
+      "read": {
+        "blocks": [
+          {
+            "type": "table",
+            "borders": {
+              "top": {
+                "width": 0.5,
+                "color": "#8EAADB"
+              },
+              "left": {
+                "width": 0.5,
+                "color": "#8EAADB"
+              },
+              "bottom": {
+                "width": 0.5,
+                "color": "#8EAADB"
+              },
+              "right": {
+                "width": 0.5,
+                "color": "#8EAADB"
+              },
+              "insideH": {
+                "width": 0.5,
+                "color": "#8EAADB"
+              },
+              "insideV": {
+                "width": 0.5,
+                "color": "#8EAADB"
+              }
+            },
+            "cellPadding": {
+              "top": 0,
+              "left": 5.4,
+              "bottom": 0,
+              "right": 5.4
+            },
+            "rows": [
+              {
+                "header": true,
+                "cells": [
+                  {
+                    "blocks": [
+                      {
+                        "type": "paragraph",
+                        "runs": [
+                          {
+                            "text": "h1",
+                            "bold": true,
+                            "color": "#FFFFFF"
+                          }
+                        ],
+                        "spaceAfter": 0,
+                        "lineHeight": 1
+                      }
+                    ],
+                    "shading": "#4472C4"
+                  },
+                  {
+                    "blocks": [
+                      {
+                        "type": "paragraph",
+                        "runs": [
+                          {
+                            "text": "h2",
+                            "bold": true,
+                            "color": "#FFFFFF"
+                          }
+                        ],
+                        "spaceAfter": 0,
+                        "lineHeight": 1
+                      }
+                    ],
+                    "shading": "#4472C4"
+                  }
+                ]
+              },
+              {
+                "cells": [
+                  {
+                    "blocks": [
+                      {
+                        "type": "paragraph",
+                        "runs": [
+                          {
+                            "text": "a",
+                            "bold": true
+                          }
+                        ],
+                        "spaceAfter": 0,
+                        "lineHeight": 1
+                      }
+                    ],
+                    "shading": "#D9E2F3"
+                  },
+                  {
+                    "blocks": [
+                      {
+                        "type": "paragraph",
+                        "runs": [
+                          {
+                            "text": "b"
+                          }
+                        ],
+                        "spaceAfter": 0,
+                        "lineHeight": 1
+                      }
+                    ],
+                    "shading": "#D9E2F3"
+                  }
+                ]
+              },
+              {
+                "cells": [
+                  {
+                    "blocks": [
+                      {
+                        "type": "paragraph",
+                        "runs": [
+                          {
+                            "text": "c",
+                            "bold": true
+                          }
+                        ],
+                        "spaceAfter": 0,
+                        "lineHeight": 1
+                      }
+                    ]
+                  },
+                  {
+                    "blocks": [
+                      {
+                        "type": "paragraph",
+                        "runs": [
+                          {
+                            "text": "d"
+                          }
+                        ],
+                        "spaceAfter": 0,
+                        "lineHeight": 1
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "end"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a header row that is not bold",
+      "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"table\" w:default=\"1\" w:styleId=\"TableNormal\"><w:name w:val=\"Normal Table\"/><w:tblPr><w:tblCellMar><w:left w:w=\"108\" w:type=\"dxa\"/><w:right w:w=\"108\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr></w:style><w:style w:type=\"table\" w:styleId=\"TableGrid\"><w:name w:val=\"Table Grid\"/><w:basedOn w:val=\"TableNormal\"/><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:tblPr><w:tblBorders><w:top w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:left w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:bottom w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:right w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:insideH w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/><w:insideV w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/></w:tblBorders></w:tblPr></w:style><w:style w:type=\"table\" w:styleId=\"Accent\"><w:name w:val=\"Grid Table 4 Accent 1\"/><w:basedOn w:val=\"TableNormal\"/><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr><w:tblPr><w:tblStyleRowBandSize w:val=\"1\"/><w:tblBorders><w:top w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"8EAADB\"/><w:left w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"8EAADB\"/><w:bottom w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"8EAADB\"/><w:right w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"8EAADB\"/><w:insideH w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"8EAADB\"/><w:insideV w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"8EAADB\"/></w:tblBorders></w:tblPr><w:tblStylePr w:type=\"firstRow\"><w:rPr><w:b/><w:color w:val=\"FFFFFF\"/></w:rPr><w:tcPr><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"4472C4\"/></w:tcPr></w:tblStylePr><w:tblStylePr w:type=\"firstCol\"><w:rPr><w:b/></w:rPr></w:tblStylePr><w:tblStylePr w:type=\"band1Horz\"><w:tcPr><w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"D9E2F3\"/></w:tcPr></w:tblStylePr></w:style>",
+      "body": "<w:tbl><w:tblPr><w:tblStyle w:val=\"TableGrid\"/><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblLook w:val=\"04A0\" w:firstRow=\"1\" w:lastRow=\"0\" w:firstColumn=\"1\" w:lastColumn=\"0\" w:noHBand=\"0\" w:noVBand=\"1\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"4680\"/><w:gridCol w:w=\"4680\"/></w:tblGrid><w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p><w:r><w:t xml:space=\"preserve\">h1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space=\"preserve\">h2</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t xml:space=\"preserve\">a</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\">b</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t xml:space=\"preserve\">end</w:t></w:r></w:p>",
+      "read": {
+        "blocks": [
+          {
+            "type": "table",
+            "cellPadding": {
+              "top": 0,
+              "left": 5.4,
+              "bottom": 0,
+              "right": 5.4
+            },
+            "rows": [
+              {
+                "header": true,
+                "cells": [
+                  {
+                    "blocks": [
+                      {
+                        "type": "paragraph",
+                        "runs": [
+                          {
+                            "text": "h1",
+                            "bold": false
+                          }
+                        ],
+                        "spaceAfter": 0,
+                        "lineHeight": 1
+                      }
+                    ]
+                  },
+                  {
+                    "blocks": [
+                      {
+                        "type": "paragraph",
+                        "runs": [
+                          {
+                            "text": "h2",
+                            "bold": true
+                          }
+                        ],
+                        "spaceAfter": 0,
+                        "lineHeight": 1
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "cells": [
+                  {
+                    "blocks": [
+                      {
+                        "type": "paragraph",
+                        "runs": [
+                          {
+                            "text": "a"
+                          }
+                        ],
+                        "spaceAfter": 0,
+                        "lineHeight": 1
+                      }
+                    ]
+                  },
+                  {
+                    "blocks": [
+                      {
+                        "type": "paragraph",
+                        "runs": [
+                          {
+                            "text": "b"
+                          }
+                        ],
+                        "spaceAfter": 0,
+                        "lineHeight": 1
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "end"
+              }
+            ]
+          }
+        ],
+        "unrepresented": [
+          {
+            "where": "/blocks",
+            "kind": "format-approximated",
+            "count": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "styles that go round in a circle, or nowhere",
+      "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"A\"><w:name w:val=\"A\"/><w:basedOn w:val=\"B\"/><w:rPr><w:i/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"B\"><w:name w:val=\"B\"/><w:basedOn w:val=\"A\"/><w:rPr><w:sz w:val=\"30\"/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"C\"><w:name w:val=\"C\"/><w:basedOn w:val=\"Missing\"/><w:rPr><w:b/></w:rPr></w:style><w:style w:type=\"paragraph\" w:styleId=\"D\"><w:name w:val=\"D\"/><w:basedOn w:val=\"Mark\"/></w:style><w:style w:type=\"character\" w:styleId=\"Mark\"><w:name w:val=\"Mark\"/><w:rPr><w:b/></w:rPr></w:style>",
+      "body": "<w:p><w:pPr><w:pStyle w:val=\"A\"/></w:pPr><w:r><w:t xml:space=\"preserve\">a</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"B\"/></w:pPr><w:r><w:t xml:space=\"preserve\">b</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"C\"/></w:pPr><w:r><w:t xml:space=\"preserve\">c</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"D\"/></w:pPr><w:r><w:t xml:space=\"preserve\">d</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Nowhere\"/></w:pPr><w:r><w:t xml:space=\"preserve\">e</w:t></w:r></w:p><w:p><w:r><w:rPr><w:rStyle w:val=\"Nowhere\"/></w:rPr><w:t xml:space=\"preserve\">f</w:t></w:r></w:p>",
+      "read": {
+        "blocks": [
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "a",
+                "italic": true,
+                "size": 15
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "b",
+                "size": 15
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "c",
+                "bold": true
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "d"
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "e"
+              }
+            ]
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "f"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a header in the style of headers",
+      "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Header\"><w:name w:val=\"header\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:rPr><w:color w:val=\"334455\"/><w:sz w:val=\"16\"/></w:rPr></w:style>",
+      "body": "<w:p><w:r><w:t xml:space=\"preserve\">x</w:t></w:r></w:p>",
+      "header": "<w:p><w:pPr><w:pStyle w:val=\"Header\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Quarterly</w:t></w:r></w:p>",
+      "read": {
+        "page": {
+          "header": {
+            "center": "Quarterly",
+            "size": 8,
+            "color": "#334455"
+          }
+        },
+        "blocks": [
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "x"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a title that stands on the page only",
+      "styles": "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"259\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"Title\"><w:name w:val=\"Title\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:rPr><w:sz w:val=\"56\"/></w:rPr></w:style>",
+      "body": "<w:p><w:pPr><w:pStyle w:val=\"Title\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Plan</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Title\"/></w:pPr><w:r><w:t xml:space=\"preserve\">A second one</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">x</w:t></w:r></w:p>",
+      "read": {
+        "title": "Plan",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "A second one",
+                "size": 28
+              }
+            ],
+            "align": "center"
+          },
+          {
+            "type": "paragraph",
+            "runs": [
+              {
+                "text": "x"
+              }
+            ]
+          }
+        ],
+        "unrepresented": [
+          {
+            "where": "/blocks",
+            "kind": "layout-not-preserved",
+            "count": 1
+          }
+        ]
+      }
+    }
+  ]
+}

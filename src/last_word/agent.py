@@ -335,7 +335,9 @@ def _without_dangling_links(doc: dict[str, Any]) -> dict[str, Any]:
             return {**run, "link": "#" + found}
         at = "/page" if where == "band" else "/blocks"
         dropped[at] = dropped.get(at, 0) + 1
-        return {key: value for key, value in run.items() if key != "link"}
+        # Its underline and black are said only against the style a link is written in.
+        against = {"underline": False, "color": "#000000"}
+        return {key: value for key, value in run.items() if key != "link" and (key not in against or value != against[key])}
 
     doc = run_walk.map_runs(doc, resolve, once=True)
     if dropped:

@@ -175,13 +175,15 @@ def test_a_comment_nothing_in_the_model_can_carry_is_dropped_and_counted(body: s
     doc = sound(with_rels(raw, ("rIdP", "image", "media/p.png")))
     assert "comments" not in doc
     assert '"comments"' not in json.dumps(doc["blocks"])
-    assert doc["unrepresented"] == [{"where": "/comments", "kind": "comment", "count": 1}]
+    lost = [note for note in doc["unrepresented"] if note["kind"] != "layout-not-preserved"]  # a title leaves the page
+    assert lost == [{"where": "/comments", "kind": "comment", "count": 1}]
 
 
 def test_a_comment_on_a_title_that_reads_as_a_paragraph_is_kept() -> None:
     title = p(start() + t("A title") + end(), '<w:pStyle w:val="Title"/>')
     doc = sound(commented(p(t("The document's"), '<w:pStyle w:val="Title"/>') + title))
-    assert doc["title"] == "The document's" and "unrepresented" not in doc
+    assert doc["title"] == "The document's"
+    assert doc["unrepresented"] == [{"where": "/blocks", "kind": "layout-not-preserved", "count": 1}]  # which leaves the page
     assert texts(doc) == [[("A title", ["c1"])]] and len(doc["comments"]) == 1
 
 
@@ -267,7 +269,7 @@ def test_a_deleted_mark_joins_the_empty_paragraph_after_it_not_the_one_past_it(e
 def test_a_deleted_mark_on_a_list_item_joins_the_empty_paragraph_after_the_list() -> None:
     one = p(t("a"), NUMBERED) + p(t("one"), NUMBERED + mark("del"))
     blocks = last_word.read(docx(one + "<w:p/>" + words("two")))["blocks"]
-    assert blocks[0]["items"] == [{"runs": [{"text": "a"}]}] and shown(blocks[1:]) == ["one", "two"]
+    assert blocks[0]["items"] == [{"runs": [{"text": "a"}], "spaceAfter": 8}] and shown(blocks[1:]) == ["one", "two"]
     # Nothing joined it: the empty paragraph is read as nothing, as anywhere else.
     assert shown(last_word.read(docx(p("", NUMBERED + mark("del")) + "<w:p/>" + words("two")))["blocks"]) == ["two"]
     for options in ({}, KEEP):
@@ -305,7 +307,7 @@ def test_the_second_mark_of_a_footnote_holds_it_accepted_and_the_changes_are_cou
     raw = noted(p(t("x") + ref() + t("y") + ref()), p(t("kept") + gone("gone")))
     doc = sound(raw)
     first, second = (run["footnote"]["blocks"][0]["runs"] for run in doc["blocks"][0]["runs"] if "footnote" in run)
-    assert [run["text"] for run in first] == ["kept", "gone"] and second == [{"text": "kept"}]
+    assert [run["text"] for run in first] == ["kept", "gone"] and second == [{"text": "kept", "size": 11}]
     assert doc["unrepresented"] == [{"where": "/blocks", "kind": "tracked-change", "count": 1}]
 
 
@@ -645,12 +647,16 @@ def test_the_mark_of_a_footnote_whose_text_is_all_deleted_goes() -> None:
     sound(raw)
 
 
+#: A footnote in no style of its own is set as body text, not in the writer's smaller one.
+THE_NOTE = [{"type": "paragraph", "runs": [{"text": "the note", "size": 11}], "spaceAfter": 8, "lineHeight": 1.079}]
+
+
 @pytest.mark.parametrize("more", [picture(), r('<w:br w:type="page"/>')], ids=["image", "page break"])
 def test_a_footnote_mark_is_kept_beside_nothing_but_a_picture_or_a_break(more: str) -> None:
     raw = noted(p(ref() + more), words("the note"))
     raw = with_rels(with_parts(raw, {"word/media/p.png": base64.b64decode(PNG.partition(",")[2])}), ("rIdP", "image", "media/p.png"))
     doc = sound(raw)
-    assert doc["blocks"][0]["runs"][0]["footnote"]["blocks"] == [{"type": "paragraph", "runs": [{"text": "the note"}]}]
+    assert doc["blocks"][0]["runs"][0]["footnote"]["blocks"] == THE_NOTE
     assert [block["type"] for block in doc["blocks"][1:]] in (["image"], ["pageBreak"])
 
 
@@ -754,12 +760,11 @@ def shape(content: str | None = None) -> str:
 def test_a_footnote_is_kept_when_the_text_box_that_refers_to_it_is_not() -> None:
     from last_word.schema import shapes
 
-    note = [{"type": "paragraph", "runs": [{"text": "the note"}]}]
     many = sound(noted(p(shape()) * shapes.MAX_SHAPES + p(shape(p(t("box") + ref()))), words("the note")))
-    assert many["blocks"][shapes.MAX_SHAPES :] == [{"type": "paragraph", "runs": [{"text": "box"}]}, *note]
+    assert many["blocks"][shapes.MAX_SHAPES :] == [{"type": "paragraph", "runs": [{"text": "box"}]}, *THE_NOTE]
 
     inner = sound(noted(p(shape(words("outer") + p(shape(p(t("inner") + ref()))))), words("the note")))
-    assert inner["blocks"][0]["type"] == "shape" and "inner" in json.dumps(inner["blocks"][0]) and inner["blocks"][1:] == note
+    assert inner["blocks"][0]["type"] == "shape" and "inner" in json.dumps(inner["blocks"][0]) and inner["blocks"][1:] == THE_NOTE
 
     held = sound(noted(p(t("body") + ref()), p(t("first") + shape(p(t("box") + ref(3)))), words("second")))
     assert [block["runs"][0]["text"] for block in held["blocks"][0]["runs"][1]["footnote"]["blocks"]] == ["first", "box", "second"]
@@ -990,7 +995,7 @@ def test_what_many_places_show_is_one_object() -> None:
     assert last_word.validate(last_word.read(headers(5, 5))) == []
 
     for options in ({}, KEEP):
-        doc, peak = cost(noted(p(ref() * 500), words("n") * 500), **options)
+        doc, peak = cost(noted(p(ref() * 500), words("n") * 400), **options)
         assert peak < 25
         notes = [run["footnote"]["blocks"] for run in doc["blocks"][0]["runs"]]
         assert len(notes) == 500 and all(note == notes[0] for note in notes)

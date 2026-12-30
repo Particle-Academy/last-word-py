@@ -211,6 +211,38 @@ hold, and reports what even blocks could not:
 **Not in this port** (PHP has it): the `portable` block and the portable exchange, and the
 page layout (`layout()`) with the PDF route built on it.
 
+## Formatting that comes from styles
+
+Most Word documents are set by their styles. `read()` works out what each paragraph and run ends
+up with: the document defaults, the theme's fonts, the table style, the paragraph style and
+everything it is based on, the list level, the character style, then what the text states itself. A
+value is returned only where it differs from what the writer would use unasked, so a plain document
+stays short. Written back, the document looks like the file.
+
+`False` is a real value for `bold`, `italic`, `underline` and `keepNext`: a heading that is not bold
+reads as `bold: False`, because the writer's headings are bold.
+
+What is still lost, and reported in `unrepresented`:
+
+| Lost | Kind |
+|---|---|
+| all caps, hidden text, super- and subscript, raised or stretched text, double strike, outline and shadow, any underline but a single one; in a one-line header or footer, everything but its size and colour | `run-style-dropped` |
+| first-line and hanging indents, tab stops, the numbers of numbered headings, a page break set by a style where the model has none, exact line heights and automatic spacing (the nearest value is used) | `layout-not-preserved` |
+| lines that only a part of a table style draws (under its header row, say); a header row without shading, which is written grey | `format-approximated` |
+| a title typed in the text, where the file has no title property: it becomes the document's `title` and is no longer on the page | `layout-not-preserved` |
+
+What is still lost without a report:
+
+- empty paragraphs, and with them the height of an empty table cell;
+- the gap between a paragraph's border and its text;
+- the look of code blocks: a code block is always written in this package's own style;
+- the bullet characters and number formats of a list;
+- a table no wider than what it holds: it is written as wide as the text column;
+- frames.
+
+The names of the styles are not kept either: the look is on the text itself. To keep a house style as
+styles, write onto it as a `template`.
+
 ## One page setup, for now
 
 **Mixed pages.** A `pageBreak` carrying `page` changes the page from there on:

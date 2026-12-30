@@ -422,7 +422,7 @@ def split_columns(total: int, count: int, weights: list[float] | None = None) ->
 def _p_pr_inner(block: Any, style: str | None = None, num_pr: str = "") -> str:
     """Paragraph properties, in CT_PPr order, without the wrapper.
 
-    pStyle, keepNext, numPr, pBdr, shd, spacing, ind, jc, outlineLvl.
+    pStyle, keepNext, numPr, pBdr, shd, spacing, ind, contextualSpacing, jc, outlineLvl.
     """
     block = block if isinstance(block, dict) else {}
     inner = ""
@@ -430,6 +430,8 @@ def _p_pr_inner(block: Any, style: str | None = None, num_pr: str = "") -> str:
         inner += f'<w:pStyle w:val="{style}"/>'
     if php_truthy(block.get("keepNext")):
         inner += "<w:keepNext/>"
+    elif block.get("keepNext") is False and (style or "").startswith("Heading"):
+        inner += '<w:keepNext w:val="0"/>'
     inner += num_pr
 
     inner += _borders_xml("pBdr", block.get("borders"), BOX_EDGES)
@@ -459,6 +461,10 @@ def _p_pr_inner(block: Any, style: str | None = None, num_pr: str = "") -> str:
         ind += f' w:right="{right}"'
     if ind != "":
         inner += f"<w:ind{ind}/>"
+    # A list item sits against the next one (its style's contextual spacing) until it says how
+    # far apart they are.
+    if num_pr != "" and (before is not None or after is not None):
+        inner += '<w:contextualSpacing w:val="0"/>'
 
     align = block.get("align")
     if isinstance(align, str) and align != "left":
@@ -1646,8 +1652,8 @@ class DocxWriter:
             if not isinstance(item, dict):
                 continue
             xml.append(
-                '<w:p><w:pPr><w:pStyle w:val="ListParagraph"/>'
-                f'<w:numPr><w:ilvl w:val="{lvl}"/><w:numId w:val="{num_id}"/></w:numPr>'
+                "<w:p><w:pPr>"
+                + _p_pr_inner(item, "ListParagraph", f'<w:numPr><w:ilvl w:val="{lvl}"/><w:numId w:val="{num_id}"/></w:numPr>')
                 + self._mark_revision_xml(item)
                 + "</w:pPr>"
                 + self._render_runs(item.get("runs") or [])
@@ -1755,8 +1761,8 @@ class DocxWriter:
     def _render_cell_blocks(self, blocks: Any, force_bold: bool) -> str:
         """Render cell content; every cell must end with a w:p per OOXML.
 
-        Header cells force bold into every run's rPr rather than leaving it to
-        the style -- bold that lives only in a style does not survive a
+        Header cells force bold into every run's rPr (except one that says
+        `bold: False`) rather than leaving it to the style -- bold that lives only in a style does not survive a
         read-back into the model.
         """
         block_list = list(_iter_list(blocks))
@@ -1767,7 +1773,7 @@ class DocxWriter:
                     block = {
                         **block,
                         "runs": [
-                            {**run, "bold": True} if isinstance(run, dict) else run
+                            {**run, "bold": True} if isinstance(run, dict) and run.get("bold") is not False else run
                             for run in _iter_list(block.get("runs"))
                         ],
                     }
@@ -2299,10 +2305,16 @@ class DocxWriter:
             # one run renders in two fonts.
             f = xml_attr(font)
             r_pr += f'<w:rFonts w:ascii="{f}" w:hAnsi="{f}" w:cs="{f}"/>'
+        # `False` is written out: the style of the paragraph or the run may turn it on (a
+        # heading's bold, a quote's italic, a link's underline).
         if php_truthy(run.get("bold")):
             r_pr += "<w:b/>"
+        elif run.get("bold") is False:
+            r_pr += '<w:b w:val="0"/>'
         if php_truthy(run.get("italic")):
             r_pr += "<w:i/>"
+        elif run.get("italic") is False:
+            r_pr += '<w:i w:val="0"/>'
         if php_truthy(run.get("smallCaps")):
             r_pr += "<w:smallCaps/>"
         if php_truthy(run.get("strike")):
@@ -2324,11 +2336,22 @@ class DocxWriter:
             r_pr += f'<w:sz w:val="{size}"/><w:szCs w:val="{size}"/>'
         if php_truthy(run.get("underline")):
             r_pr += '<w:u w:val="single"/>'
+        elif run.get("underline") is False:
+            r_pr += '<w:u w:val="none"/>'
         # Exact-hex highlight via run shading -- w:highlight only takes named
         # colors; the reader maps both back to `highlight`.
         return r_pr + _shading_xml(run.get("highlight"))
 
     # ─── Static parts ────────────────────────────────────────────────────
+
+    @staticmethod
+    def own_styles(defaults: dict[str, Any]) -> bytes:
+        """The styles part this writer gives a document of these defaults, without a template:
+        what a reader compares a file's own styles with, so that what is written unasked is
+        never surfaced. Holds the footnote style too. PHP `ownStyles()`."""
+        writer = DocxWriter()
+        writer._footnotes = [[]]
+        return writer._build_styles(defaults)
 
     def _build_styles(self, doc: dict[str, Any]) -> bytes:
         """word/styles.xml.
