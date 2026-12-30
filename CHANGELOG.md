@@ -11,6 +11,8 @@ minor.
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-30
+
 ### Security
 
 - **A small hostile file or text can no longer keep a reader busy.** Time grew with the square
