@@ -166,9 +166,7 @@ class ToMarkdown:
             if block_type in ("paragraph", "heading"):
                 text = self._inline(block.get("runs") or [], True)
             elif block_type == "code":
-                text = "`" + php_str(block.get("text", "")).replace("\n", " ").replace(
-                    "|", "\\|"
-                ) + "`"
+                text = _code_span(_one_line(php_str(block.get("text", ""))), True)
             else:
                 text = None
             if text is not None and text != "":
@@ -226,13 +224,13 @@ class ToMarkdown:
 
     def _run(self, run: dict[str, Any], in_table: bool) -> str:
         # Markdown cannot nest across lines; flatten hard breaks to spaces.
-        text = php_str(run.get("text", "")).replace("\r\n", " ").replace("\n", " ")
+        text = _one_line(php_str(run.get("text", "")))
 
         if php_truthy(run.get("code")):
             # RULING PENDING: documents.md §1.2 rules for Node's multi-backtick
             # code spans. Replacing an inner backtick with a space is silent
             # data loss, but it is what the shipped PHP engine does.
-            s = "`" + text.replace("`", " ") + "`"
+            s = _code_span(text, in_table)
         else:
             s = self._escape(text, in_table)
         if php_truthy(run.get("strike")):
@@ -243,7 +241,7 @@ class ToMarkdown:
             s = "**" + s + "**"
         link = run.get("link")
         if isinstance(link, str) and link != "":
-            s = "[" + s + "](" + link + ")"
+            s = "[" + s + "](" + (_cell_link(link) if in_table else link) + ")"
         return s
 
     @staticmethod
@@ -254,6 +252,50 @@ class ToMarkdown:
         for char in chars:
             text = text.replace(char, "\\" + char)
         return text
+
+
+def _one_line(text: str) -> str:
+    return text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+
+
+def _code_span(text: str, in_table: bool) -> str:
+    """Text as a code span. In a table a pipe is written `\\|`, which GFM reads as a pipe in a
+    code span too. After an odd number of backslashes it cannot be: a doubled backslash is a
+    backslash, and the pipe then ends the cell. That backslash and pipe stand as plain text
+    between two spans."""
+    text = text.replace("`", " ")
+    if not in_table or "|" not in text:
+        return "`" + text + "`"
+    out: list[str] = []
+    span: list[str] = []
+
+    def end_span() -> None:
+        if any(span):
+            out.append("`" + "".join(span) + "`")
+        span.clear()
+
+    *pieces, last = text.split("|")
+    for piece in pieces:
+        if _ends_in_escape(piece):
+            span.append(piece[:-1])
+            end_span()
+            out.append("\\\\\\|")
+        else:
+            span.append(piece + "\\|")
+    span.append(last)
+    end_span()
+    return "".join(out)
+
+
+def _cell_link(link: str) -> str:
+    """A link's address inside a table: a pipe or a line end in it would end the cell or the row."""
+    *pieces, last = link.replace("\r", "%0D").replace("\n", "%0A").split("|")
+    return "".join(piece + ("%7C" if _ends_in_escape(piece) else "\\|") for piece in pieces) + last
+
+
+def _ends_in_escape(text: str) -> bool:
+    """Whether a text ends in an odd number of backslashes."""
+    return (len(text) - len(text.rstrip("\\"))) % 2 == 1
 
 
 def _format_key(run: dict[str, Any]) -> tuple[Any, ...]:

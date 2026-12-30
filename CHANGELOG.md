@@ -11,6 +11,16 @@ minor.
 
 ## [Unreleased]
 
+### Fixed
+
+- **What a table cell holds can no longer end its cell or its row in markdown.** Code holding a pipe, and a link
+  whose address held one, split the column in two, and a lone `\r` began a new row.
+  A pipe in code or in a link's address is now written `\|`. Where an odd number of
+  backslashes stands before it, GFM has no way to write it, so in code that one backslash and
+  the pipe become plain text between two code spans, and in an address the pipe becomes `%7C`.
+  A line end (`\r`, `\r\n` or `\n`) in a run is a space; in an address in a cell it is
+  `%0D` or `%0A`. **Consumer action:** none, unless you compare the markdown of such cells.
+
 ## [0.14.2] - 2026-12-30
 
 ### Security

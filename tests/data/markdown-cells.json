@@ -1,0 +1,285 @@
+{
+  "about": "What a table cell holds, written as markdown and read back: `text` is the text it reads as, `link` the address of its link. Beside it stands a cell that reads \"next\".",
+  "cases": [
+    {
+      "name": "a pipe",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "a|b"
+            }
+          ]
+        }
+      ],
+      "text": "a|b"
+    },
+    {
+      "name": "a backslash and a pipe",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "a\\|b"
+            }
+          ]
+        }
+      ],
+      "text": "a\\|b"
+    },
+    {
+      "name": "two backslashes and a pipe",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "a\\\\|b"
+            }
+          ]
+        }
+      ],
+      "text": "a\\\\|b"
+    },
+    {
+      "name": "code with a pipe",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "a|b",
+              "code": true
+            }
+          ]
+        }
+      ],
+      "text": "a|b"
+    },
+    {
+      "name": "code with a backslash and a pipe",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "a\\|b",
+              "code": true
+            }
+          ]
+        }
+      ],
+      "text": "a\\|b"
+    },
+    {
+      "name": "code with two backslashes and a pipe",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "a\\\\|b",
+              "code": true
+            }
+          ]
+        }
+      ],
+      "text": "a\\\\|b"
+    },
+    {
+      "name": "code that is a backslash and a pipe",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "\\|",
+              "code": true
+            }
+          ]
+        }
+      ],
+      "text": "\\|"
+    },
+    {
+      "name": "code with pipes of every kind",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "||\\||\\\\|\\\\\\|x",
+              "code": true,
+              "bold": true
+            }
+          ]
+        }
+      ],
+      "text": "||\\||\\\\|\\\\\\|x"
+    },
+    {
+      "name": "code that ends in a backslash before a pipe",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "a\\",
+              "code": true
+            },
+            {
+              "text": "|b"
+            }
+          ]
+        }
+      ],
+      "text": "a\\|b"
+    },
+    {
+      "name": "a backslash before code that begins with a pipe",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "a\\"
+            },
+            {
+              "text": "|b",
+              "code": true
+            }
+          ]
+        }
+      ],
+      "text": "a\\|b"
+    },
+    {
+      "name": "a link with a pipe",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "go",
+              "link": "https://e.example/a|b"
+            }
+          ]
+        }
+      ],
+      "text": "go",
+      "link": "https://e.example/a|b"
+    },
+    {
+      "name": "a link with a backslash and a pipe",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "go",
+              "link": "https://e.example/a\\|b"
+            }
+          ]
+        }
+      ],
+      "text": "go",
+      "link": "https://e.example/a\\%7Cb"
+    },
+    {
+      "name": "a link with two backslashes and a pipe",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "go",
+              "link": "https://e.example/a\\\\|b"
+            }
+          ]
+        }
+      ],
+      "text": "go",
+      "link": "https://e.example/a\\\\|b"
+    },
+    {
+      "name": "a link with line ends",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "go",
+              "link": "https://e.example/a\r\nb"
+            }
+          ]
+        }
+      ],
+      "text": "go",
+      "link": "https://e.example/a%0D%0Ab"
+    },
+    {
+      "name": "text with line ends",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "a\rb\r\nc\nd"
+            }
+          ]
+        }
+      ],
+      "text": "a b c d"
+    },
+    {
+      "name": "code with line ends",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "a\rb\r\nc\nd",
+              "code": true
+            }
+          ]
+        }
+      ],
+      "text": "a b c d"
+    },
+    {
+      "name": "a code block",
+      "blocks": [
+        {
+          "type": "code",
+          "text": "a\\|b\r\nc|d\re"
+        }
+      ],
+      "text": "a\\|b c|d e"
+    },
+    {
+      "name": "two paragraphs",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "a|"
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "runs": [
+            {
+              "text": "b\\",
+              "code": true
+            }
+          ]
+        }
+      ],
+      "text": "a| b\\"
+    }
+  ]
+}
