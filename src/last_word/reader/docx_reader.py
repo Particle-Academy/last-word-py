@@ -580,6 +580,8 @@ class DocxReader:
         self._numbering: dict[int, bool] = {}
         # numId -> ilvl -> that level's own paragraph properties.
         self._levels: dict[int, dict[str, dict[str, Any]]] = {}
+        # What `_style_border()` has read.
+        self._style_borders: dict[ET.Element, tuple[dict[str, Any] | None, int]] = {}
         # How far the writer would indent each level of a list, and hang its number, in twips.
         self._list_step = (720, LIST_HANGING)
         # zip entry name (without leading word/) -> bytes, for media resolution.
@@ -949,6 +951,20 @@ class DocxReader:
         else:
             self._note_once(self._shape_where, "format-approximated")
 
+    def _style_border(self, edge: ET.Element | None) -> dict[str, Any] | None:
+        """`_parse_border_edge()` for an edge a style draws, which many blocks may have: read
+        once, and what it loses is told for each."""
+        if edge is None:
+            return None
+        known = self._style_borders.get(edge)
+        if known is None:
+            lost: list[None] = []
+            known = self._style_borders[edge] = (_parse_border_edge(edge, lambda: lost.append(None)), len(lost))
+        border, count = known
+        for _ in range(count):
+            self._lose()
+        return None if border is None else dict(border)
+
     def _parse_bands(self, sect_pr: ET.Element) -> dict[str, dict[str, Any]]:
         """The section's headers and footers, by model key, in `Schema.PAGE_BANDS` order.
 
@@ -1280,8 +1296,6 @@ class DocxReader:
         step: int | None = None
         for levels in self._levels.values():
             for key, p in levels.items():
-                if key not in _LIST_LEVELS:
-                    continue
                 level = int(key) + 1
                 left = p.get("left", 0)
                 if step is None:
@@ -1462,7 +1476,7 @@ class DocxReader:
         borders = dict(props.get("borders", {}))
         for edge in BOX_EDGES:
             if edge not in borders:
-                drawn = _parse_border_edge(look.get("edge." + edge), self._lose)
+                drawn = self._style_border(look.get("edge." + edge))
                 if drawn is not None and drawn.get("style") != "none":
                     borders[edge] = self._sound_borders({edge: drawn})[edge]
         if borders:
@@ -2009,7 +2023,7 @@ class DocxReader:
                 if ilvl == "0" and is_ordered is None:
                     fmt = _first_child_by_name(lvl, "numFmt")
                     is_ordered = fmt is not None and _w_attr(fmt, "val") in _ORDERED_FORMATS
-                if ilvl not in levels:
+                if ilvl in _LIST_LEVELS and ilvl not in levels:
                     levels[ilvl] = style_sheet.p_pr(_first_child_by_name(lvl, "pPr"))
             if abstract_id is not None:
                 abstract_ordered[abstract_id] = is_ordered or False
@@ -3121,7 +3135,7 @@ class DocxReader:
             drawn: dict[str, Any] = {}
             for edge in TABLE_EDGES:
                 node = _first_child_by_name(own_borders, edge)
-                border = _parse_border_edge(style["borders"].get(edge) if node is None else node, self._lose)
+                border = self._style_border(style["borders"].get(edge)) if node is None else _parse_border_edge(node, self._lose)
                 if border is not None:
                     drawn[edge] = border
             # No lines at all is something the writer has to be told.

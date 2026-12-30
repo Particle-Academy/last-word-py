@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 import last_word
+from tests._files import NS, docx
 from tests.legacy_files import cfb, odt, word
 
 N = 400_000
@@ -69,3 +70,43 @@ def test_the_text_of_a_field_in_a_link_has_the_link() -> None:
     assert last_word.read(data)["blocks"] == [
         {"type": "paragraph", "runs": [{"text": "one 2 three", "link": "https://a.example/"}, {"text": " four"}]}
     ]
+
+
+def _styled(styles: str, body: str) -> bytes:
+    return docx(body + "<w:sectPr/>", {"word/styles.xml": f'<?xml version="1.0" encoding="UTF-8"?><w:styles {NS}>{styles}</w:styles>'})
+
+
+def _tables(n: int, part: str, first: str = "") -> bytes:
+    """Table styles, each based on the one before, and a table in each; `part` names what a style sets."""
+    styles = "".join(
+        f'<w:style w:type="table" w:styleId="S{i}"><w:basedOn w:val="{f"S{i - 1}" if i else first}"/>'
+        f'<w:tblStylePr w:type="{part.format(i)}"><w:rPr><w:b/></w:rPr></w:tblStylePr></w:style>'
+        for i in range(n)
+    )
+    cell = "<w:tr><w:tc><w:p><w:r><w:t>x</w:t></w:r></w:p></w:tc></w:tr>"
+    return _styled(styles, "".join(f'<w:tbl><w:tblPr><w:tblStyle w:val="S{i}"/></w:tblPr>{cell}</w:tbl>' for i in range(n)))
+
+
+def _bordered(border: str, n: int) -> bytes:
+    """Paragraphs in one style, whose top border is `border`."""
+    style = f'<w:style w:type="paragraph" w:styleId="S"><w:pPr><w:pBdr><w:top {border}/></w:pBdr></w:pPr></w:style>'
+    return _styled(style, '<w:p><w:pPr><w:pStyle w:val="S"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>' * n)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        pytest.param(lambda: _tables(1500, "firstRow"), id="table styles on table styles"),
+        pytest.param(lambda: _tables(1500, "part{}"), id="a part of the table each"),
+        pytest.param(lambda: _tables(1200, "firstRow", "S1199"), id="table styles in a loop"),
+        pytest.param(
+            lambda: _bordered(" ".join(f'w:z{i}="1"' for i in range(4000)) + ' w:val="single"', 4000), id="one border of many attributes"
+        ),
+        pytest.param(lambda: _bordered(f'w:val="single" w:color="{"k" * 4_000_000}"', 5000), id="one long colour"),
+    ],
+)
+def test_a_docx_is_read_in_the_time_its_length_takes_whatever_its_styles_are(make: Any) -> None:
+    data = make()
+    doc = within(last_word.read, data)
+    assert doc["blocks"]
+    assert last_word.validate(doc) == []

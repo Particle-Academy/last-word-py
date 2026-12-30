@@ -97,7 +97,13 @@ def allowed(prop: str, value: Any) -> bool:
 
 def units(prop: str, value: float) -> int:
     """A value in the units the file holds it in: half-points for a size, 240ths for a line, else twips."""
-    return php_int_round(value * _UNITS[prop])
+    return whole(value * _UNITS[prop])
+
+
+def whole(n: float) -> int:
+    """A whole number of the file's units, held to what a 32-bit field takes: a size in points
+    has no upper limit."""
+    return php_int_round(max(-2147483647, min(2147483647, n)))
 
 
 def given(doc: dict[str, Any]) -> dict[str, dict[str, Any]]:

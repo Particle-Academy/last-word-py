@@ -67,6 +67,18 @@ def test_writes_a_document_without_styles_as_before_there_were_any() -> None:
     assert "w:sz " not in definitions(tiny)["Quote"] + definitions(tiny)["ListParagraph"]
 
 
+def test_holds_a_size_to_what_the_file_can() -> None:
+    block = {"type": "paragraph", "spaceAfter": 1e300, "lineHeight": 1e300, "runs": [{"text": "x", "size": 1e300}]}
+    doc = {"defaultSize": 1e300, "blocks": [block]}
+    parts = parts_of(last_word.to_bytes(doc))
+    styles, body = parts["word/styles.xml"].decode(), parts["word/document.xml"].decode()
+    assert last_word.validate(doc) == []
+    assert '<w:sz w:val="2147483647"/><w:szCs w:val="2147483647"/></w:rPr></w:rPrDefault>' in styles
+    assert "w:sz" not in definitions(styles)["Quote"]
+    assert '<w:sz w:val="2147483647"/>' in body
+    assert '<w:spacing w:after="2147483647" w:line="2147483647" w:lineRule="auto"/>' in body
+
+
 @named(FIXTURE["cases"])
 def test_writes_styles_into_the_definitions_and_reads_them_back(case: dict[str, Any]) -> None:
     raw = last_word.to_bytes(case["doc"])

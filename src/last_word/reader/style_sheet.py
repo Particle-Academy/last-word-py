@@ -28,6 +28,13 @@ SIZE = 20
 _MAX_FONT = 255
 
 _EDGES = ("top", "left", "bottom", "right")
+_TABLE_EDGES = (*_EDGES, "insideH", "insideV")
+
+#: The parts of a table a style can set, by `w:tblStylePr` type.
+_PARTS = (
+    "firstRow", "lastRow", "firstCol", "lastCol", "band1Vert", "band2Vert", "band1Horz", "band2Horz",
+    "neCell", "nwCell", "seCell", "swCell",
+)
 
 #: Run properties a second style layer flips rather than sets (ECMA-376 17.7.3).
 _TOGGLES = ("b", "i", "strike", "smallCaps", "caps", "vanish")
@@ -70,7 +77,8 @@ class StyleSheet:
         self._base_p: dict[str, Any] = {}
         self._default_style: str | None = None
         self._default_table: str | None = None
-        self._tables: dict[str, dict[str, Any]] = {}
+        # Resolved table styles, by the style's `n`.
+        self._tables: dict[int, dict[str, Any]] = {}
         self._runs: dict[tuple[int, int, str], dict[str, Any]] = {}
         for node in root:
             name = _local(node)
@@ -98,6 +106,10 @@ class StyleSheet:
                         self._default_style = style_id
                     elif kind == "table":
                         self._default_table = style_id
+        # The one string an id is known by, so that looking a linked style up costs no more when the id is long.
+        ids = {style_id: style_id for style_id in self._styles}
+        for style in self._styles.values():
+            style["link"] = ids.get(style["link"])
 
     def paragraph_style(self, style_id: str | None) -> str | None:
         """The paragraph style that applies: the one named when it is one, else the default
@@ -164,46 +176,65 @@ class StyleSheet:
     def table(self, style_id: str | None) -> dict[str, Any]:
         """A table style's layers: `p`, `r`, `shd` for the whole table and under `regions` for
         each part of it that has its own, `borders` as the elements that draw them, `margins`,
-        `lines` when a region draws borders, and the rows in one `band`."""
+        `lines` when a region draws borders, and the rows in one `band`. Each style is
+        resolved once, over the kept answer for the one it is based on."""
         if style_id is None or self._type(style_id) != "table":
             style_id = self._default_table or ""
-        known = self._tables.get(style_id)
-        if known is not None:
-            return known
         out: dict[str, Any] = {
-            "id": f"t{len(self._tables) + 1}", "p": {}, "r": {}, "shd": None, "regions": {},
-            "borders": {}, "margins": {}, "lines": False, "band": 1,
+            "id": "t0", "p": {}, "r": {}, "shd": None, "regions": {}, "borders": {}, "margins": {}, "lines": False, "band": 1,
         }
-        for name in reversed(self._ancestry(style_id, "table")):
+        todo: list[dict[str, Any]] = []
+        for name in self._ancestry(style_id, "table", self._tables):
             style = self._styles[name]
-            el = style["el"]
-            out["p"] = {**out["p"], **style["p"]}
-            out["r"] = {**out["r"], **style["r"]}
-            fill = _fill(child(el, "tcPr"))
-            out["shd"] = fill if fill is not None else out["shd"]
-            tbl_pr = child(el, "tblPr")
-            lines = child(tbl_pr, "tblBorders")
-            for edge in lines if lines is not None else ():
-                side = _local(edge)
-                out["borders"][{"start": "left", "end": "right"}.get(side, side)] = edge
-            out["margins"] = {**out["margins"], **margins(child(tbl_pr, "tblCellMar"))}
-            band = number(_val(tbl_pr, "tblStyleRowBandSize"))
-            if band is not None:
-                out["band"] = max(1, band)
-            for node in el:
-                kind = attr(node, "type")
-                if _local(node) != "tblStylePr" or kind is None:
-                    continue
-                was = out["regions"].get(kind, {"p": {}, "r": {}, "shd": None})
-                tc_pr = child(node, "tcPr")
-                fill = _fill(tc_pr)
-                out["regions"][kind] = {
-                    "p": {**was["p"], **p_pr(child(node, "pPr"))},
-                    "r": {**was["r"], **self.r_pr(child(node, "rPr"))},
-                    "shd": fill if fill is not None else was["shd"],
-                }
-                out["lines"] = out["lines"] or child(tc_pr, "tcBorders") is not None
-        self._tables[style_id] = out
+            known = self._tables.get(style["n"])
+            if known is not None:
+                out = known
+                break
+            todo.append(style)
+        for style in reversed(todo):
+            out = self._table_over(out, style)
+            self._tables[style["n"]] = out
+        return out
+
+    def _table_over(self, under: dict[str, Any], style: dict[str, Any]) -> dict[str, Any]:
+        """One table style over what it is based on. Only the parts and edges Word has are kept,
+        so an answer is no larger for what is under it."""
+        el = style["el"]
+        fill = _fill(child(el, "tcPr"))
+        tbl_pr = child(el, "tblPr")
+        band = number(_val(tbl_pr, "tblStyleRowBandSize"))
+        out: dict[str, Any] = {
+            "id": f"t{style['n']}",
+            "p": {**under["p"], **style["p"]},
+            "r": {**under["r"], **style["r"]},
+            "shd": fill if fill is not None else under["shd"],
+            "regions": dict(under["regions"]),
+            "borders": dict(under["borders"]),
+            "margins": {**under["margins"], **margins(child(tbl_pr, "tblCellMar"))},
+            "lines": under["lines"],
+            "band": max(1, band) if band is not None else under["band"],
+        }
+        lines = child(tbl_pr, "tblBorders")
+        for edge in lines if lines is not None else ():
+            side = _local(edge)
+            side = {"start": "left", "end": "right"}.get(side, side)
+            if side in _TABLE_EDGES:
+                out["borders"][side] = edge
+        for node in el:
+            kind = attr(node, "type")
+            if _local(node) != "tblStylePr" or kind is None:
+                continue
+            tc_pr = child(node, "tcPr")
+            out["lines"] = out["lines"] or child(tc_pr, "tcBorders") is not None
+            if kind not in _PARTS:
+                continue
+            was = out["regions"].get(kind, {"p": {}, "r": {}, "shd": None})
+            fill = _fill(tc_pr)
+            out["regions"][kind] = {
+                "p": {**was["p"], **p_pr(child(node, "pPr"))},
+                "r": {**was["r"], **self.r_pr(child(node, "rPr"))},
+                "shd": fill if fill is not None else was["shd"],
+            }
         return out
 
     def r_pr(self, el: ET.Element | None) -> dict[str, Any]:

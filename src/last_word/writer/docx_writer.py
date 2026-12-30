@@ -182,14 +182,14 @@ BOX_EDGES = ("top", "left", "bottom", "right")
 
 def _twips(value: Any) -> int | None:
     """Points -> twips."""
-    return php_int_round(php_float(value) * 20) if is_numeric(value) else None
+    return doc_styles.whole(php_float(value) * 20) if is_numeric(value) else None
 
 
 def _half_points(value: Any) -> int | None:
     """Points -> half-points (w:sz on a run)."""
     if not is_numeric(value) or php_float(value) <= 0:
         return None
-    return php_int_round(php_float(value) * 2)
+    return doc_styles.whole(php_float(value) * 2)
 
 
 def _hex(value: Any) -> str | None:
@@ -463,7 +463,7 @@ def _p_pr_inner(block: Any, style: str | None = None, num_pr: str = "") -> str:
         spacing += f' w:after="{after}"'
     line_height = block.get("lineHeight")
     if is_numeric(line_height) and php_float(line_height) > 0:
-        spacing += f' w:line="{php_int_round(php_float(line_height) * 240)}" w:lineRule="auto"'
+        spacing += f' w:line="{doc_styles.whole(php_float(line_height) * 240)}" w:lineRule="auto"'
     if spacing != "":
         inner += f"<w:spacing{spacing}/>"
 
