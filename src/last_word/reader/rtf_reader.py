@@ -126,13 +126,13 @@ class RtfReader:
         self._row_cells: list[dict[str, Any]] = []
         self._cell_blocks: list[dict[str, Any]] = []
         self._row_header = False
-        self._fields: list[dict[str, str]] = []
+        self._fields: list[dict[str, Any]] = []
         self._styles: dict[str, dict[str, Any]] = {}
         self._style_entry: dict[str, Any] | None = None
         self._lists: dict[int, list[int]] = {}
         self._list_levels: list[int] = []
         self._overrides: dict[int, int] = {}
-        self._title = ""
+        self._title: list[str] = []
         self._codepage = DEFAULT_CODE_PAGE
         self._high_surrogate: int | None = None
         self._pending_bytes = bytearray()
@@ -145,7 +145,7 @@ class RtfReader:
         self._flush_table()
 
         doc: dict[str, Any] = {}
-        title = self._title.strip(PHP_TRIM_CHARS)
+        title = "".join(self._title).strip(PHP_TRIM_CHARS)
         if title != "":
             doc["title"] = title
         doc["blocks"] = self._blocks
@@ -208,7 +208,7 @@ class RtfReader:
                 if on
             }
             self._styles[entry["key"]] = {
-                "name": entry["name"].rstrip(";").strip(PHP_TRIM_CHARS),
+                "name": "".join(entry["name"]).rstrip(";").strip(PHP_TRIM_CHARS),
                 "flags": flags,
                 "outline": entry["outline"],
             }
@@ -286,7 +286,10 @@ class RtfReader:
             if destination is not None:
                 state["dest"] = destination
                 if word == "fldrslt" and self._fields:
-                    state["link"] = hyperlink(self._fields[-1]["instruction"]) or state["link"]
+                    field = self._fields[-1]
+                    if "link" not in field:  # read once, however many results it has
+                        field["link"] = hyperlink("".join(field["instruction"]))
+                    state["link"] = field["link"] or state["link"]
                 return
 
         dest = state["dest"]
@@ -294,7 +297,7 @@ class RtfReader:
             if first and word in ("s", "cs", "ds", "ts"):
                 state["dest"] = "style"
                 key = f"s{param or 0}" if word == "s" else f"c{param or 0}" if word == "cs" else ""
-                self._style_entry = {"key": key, "name": "", "b": False, "i": False, "ul": False, "strike": False, "outline": None}
+                self._style_entry = {"key": key, "name": [], "b": False, "i": False, "ul": False, "strike": False, "outline": None}
             return
         if dest == "style":
             entry = self._style_entry
@@ -360,7 +363,7 @@ class RtfReader:
         elif word == "ansicpg":
             self._codepage = param or 0
         elif word == "field":
-            self._fields.append({"instruction": ""})
+            self._fields.append({"instruction": []})
             state["opensField"] = True
         elif word in ("par", "sect"):
             self._end_paragraph(None)
@@ -451,17 +454,17 @@ class RtfReader:
             if self._runs:
                 last = self._runs[-1]
                 if last["flags"] == flags and last["cs"] == state["cs"] and last["link"] == state["link"]:
-                    last["text"] += text
+                    last["text"].append(text)
                     return
-            self._runs.append({"text": text, "flags": flags, "cs": state["cs"], "link": state["link"]})
+            self._runs.append({"text": [text], "flags": flags, "cs": state["cs"], "link": state["link"]})
         elif dest == "fldinst":
             if self._fields:
-                self._fields[-1]["instruction"] += text
+                self._fields[-1]["instruction"].append(text)
         elif dest == "style":
             if self._style_entry is not None:
-                self._style_entry["name"] += text
+                self._style_entry["name"].append(text)
         elif dest == "title":
-            self._title += text
+            self._title.append(text)
 
     # ─── Blocks ───────────────────────────────────────────────────────────
 
@@ -471,7 +474,7 @@ class RtfReader:
 
         pending = []
         for r in self._runs:
-            run: dict[str, Any] = {"text": r["text"]}
+            run: dict[str, Any] = {"text": "".join(r["text"])}
             character_style = self._styles.get(f"c{r['cs']}", {}).get("flags", {}) if r["cs"] is not None else {}
             for flag, on in r["flags"].items():
                 # A flag a style sets is the style's, not the text's; a link's

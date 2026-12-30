@@ -78,6 +78,14 @@ class _RefusingBuilder(ET.TreeBuilder):
             self._text_at = 0
         return super().end(tag)
 
+    @property
+    def comment(self) -> Any:
+        """Not there: a builder told of comments (or of processing instructions) joins the
+        text around each one to all the text before it."""
+        raise AttributeError
+
+    pi = comment
+
     def doctype(self, name: str, pubid: str | None, system: str | None) -> None:
         raise _Refused
 

@@ -19,14 +19,18 @@ _FORMAT_KEYS = ("bold", "italic", "underline", "strike", "code", "link")
 
 def merge_runs(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
+    texts: list[list[str]] = []  # what each merged run's text is made of
     for raw in runs:
         if (raw.get("text") or "") == "":
             continue
         run = _normalise(raw)
         if out and _same_format(out[-1], run):
-            out[-1]["text"] += run["text"]
+            texts[-1].append(run["text"])
             continue
         out.append(run)
+        texts.append([run["text"]])
+    for run, pieces in zip(out, texts):
+        run["text"] = "".join(pieces)
     return out
 
 

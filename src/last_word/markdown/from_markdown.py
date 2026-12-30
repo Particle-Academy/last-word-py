@@ -31,6 +31,7 @@ import re
 from typing import Any
 
 from ..helpers.php import php_rtrim, php_trim
+from ..schema import nesting
 
 _FENCE_RE = re.compile(r"^```(.*)$", re.ASCII)
 _FENCE_CLOSE_RE = re.compile(r"^```\s*$", re.ASCII)
@@ -46,11 +47,14 @@ _SEPARATOR_RE = re.compile(r"^\|?[\s:|-]+\|?$", re.ASCII)
 _IMAGE_LINE_RE = re.compile(
     r'^!\[((?:\\.|[^\]\\])*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)\s*$', re.ASCII
 )
-_LINK_RE = re.compile(r'\[((?:\\.|[^\]\\])*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)', re.ASCII)
-_INLINE_IMAGE_RE = re.compile(
-    r'!\[((?:\\.|[^\]\\])*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)', re.ASCII
-)
+_LABEL_STOP_RE = re.compile(r"[\\\]]")
+_ADDRESS_STOP_RE = re.compile(r"[)\s]", re.ASCII)
+_LINK_END_RE = re.compile(r'(?:\s+"[^"]*")?\)', re.ASCII)
+_DEEP_QUOTE_RE = re.compile(r"^[> ]+", re.ASCII)
 _WHITESPACE_RUN_RE = re.compile(r"\s+", re.ASCII)
+
+#: Quotes in quotes a document may hold: what is deeper is read as text of the last one.
+_MAX_QUOTES = nesting.MAX // 2
 
 
 class FromMarkdown:
@@ -62,7 +66,7 @@ class FromMarkdown:
 
     # ─── Blocks ──────────────────────────────────────────────────────────
 
-    def _parse_blocks(self, lines: list[str]) -> list[dict[str, Any]]:
+    def _parse_blocks(self, lines: list[str], quotes: int = 0) -> list[dict[str, Any]]:
         blocks: list[dict[str, Any]] = []
         i = 0
         count = len(lines)
@@ -120,10 +124,11 @@ class FromMarkdown:
             # Blockquote
             if _QUOTE_RE.match(line) is not None:
                 quote_lines: list[str] = []
+                marks = _QUOTE_STRIP_RE if quotes + 1 < _MAX_QUOTES else _DEEP_QUOTE_RE
                 while i < count and _QUOTE_RE.match(lines[i]) is not None:
-                    quote_lines.append(_QUOTE_STRIP_RE.sub("", lines[i], count=1))
+                    quote_lines.append(marks.sub("", lines[i], count=1))
                     i += 1
-                blocks.append({"type": "quote", "blocks": self._parse_blocks(quote_lines)})
+                blocks.append({"type": "quote", "blocks": self._parse_blocks(quote_lines, quotes + 1)})
                 continue
 
             # List
@@ -233,22 +238,22 @@ class FromMarkdown:
         """
         flags = flags or {}
         runs: list[dict[str, Any]] = []
-        plain = ""
+        plain: list[str] = []
         i = 0
         length = len(text)
+        links = _Links(text)
 
         def flush() -> None:
-            nonlocal plain
-            if plain != "":
-                runs.append({"text": plain, **flags})
-                plain = ""
+            if plain:
+                runs.append({"text": "".join(plain), **flags})
+                plain.clear()
 
         while i < length:
             ch = text[i]
 
             # Backslash escape -- ANY next character, not just punctuation.
             if ch == "\\" and i + 1 < length:
-                plain += text[i + 1]
+                plain.append(text[i + 1])
                 i += 2
                 continue
 
@@ -303,29 +308,69 @@ class FromMarkdown:
 
             # Link
             if ch == "[":
-                match = _LINK_RE.match(text, i)
-                if match is not None:
+                link = links.at(i)
+                if link is not None:
                     flush()
-                    runs.extend(
-                        self._inline(match.group(1), {**flags, "link": match.group(2)})
-                    )
-                    i += len(match.group(0))
+                    runs.extend(self._inline(link[0], {**flags, "link": link[1]}))
+                    i = link[2]
                     continue
 
             # Inline image -- the model has no inline-image run; degrade to alt.
-            if ch == "!":
-                match = _INLINE_IMAGE_RE.match(text, i)
-                if match is not None:
-                    plain += match.group(1).replace("\\[", "[").replace("\\]", "]")
-                    i += len(match.group(0))
+            if ch == "!" and text.startswith("[", i + 1):
+                link = links.at(i + 1)
+                if link is not None:
+                    plain.append(link[0].replace("\\[", "[").replace("\\]", "]"))
+                    i = link[2]
                     continue
 
-            plain += ch
+            plain.append(ch)
             i += 1
 
         flush()
 
         return _merge_runs(runs)
+
+
+class _Links:
+    """The links of one text. What was found is kept for the next bracket: a long
+    run of brackets shares one end, and looking for it from each of them reads the
+    rest of the text every time."""
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self._close = -1
+        self._stop = -1
+        self._end: tuple[int, int | None] = (-1, None)
+
+    def at(self, at: int) -> tuple[str, str, int] | None:
+        """`[label](url)` or `[label](url "title")` at ``at``: its label, its url
+        and the position after it."""
+        text = self._text
+        length = len(text)
+        if self._close <= at:
+            i = at + 1
+            while True:
+                match = _LABEL_STOP_RE.search(text, i)
+                i = length if match is None else match.start()
+                if match is None or match.group() == "]":
+                    break
+                i = min(length, i + 2)
+            self._close = i
+        close = self._close
+        start = close + 2
+        if start >= length or text[close + 1] != "(":
+            return None
+        if self._stop < start:
+            match = _ADDRESS_STOP_RE.search(text, start)
+            self._stop = length if match is None else match.start()
+        stop = self._stop
+        if stop == start:
+            return None
+        if self._end[0] != stop:
+            match = _LINK_END_RE.match(text, stop)
+            self._end = (stop, None if match is None else match.end())
+        end = self._end[1]
+        return None if end is None else (text[at + 1 : close], text[start:stop], end)
 
 
 # ─── Line classification ─────────────────────────────────────────────────

@@ -11,6 +11,18 @@ minor.
 
 ## [Unreleased]
 
+### Security
+
+- **A small hostile file or text can no longer keep a reader busy.** Time grew with the square
+  of the length for: an .odt start tag with a long run that is not an attribute (minutes at
+  100 KB), an .odt or .docx text split by many comments, the text of a long .doc paragraph or
+  field and of an .rtf in many pieces, .doc fields in each other, and `from_markdown()` on a
+  long run of `[` or `![`. All now take the time their length takes, and read the same.
+  **Consumer action:** none; update if you read files or markdown from others.
+- **Quotes in quotes in markdown end at 120 deep.** What is quoted deeper is read as text of
+  the 120th quote. Past 120 such a document could not be written, and past about 1,000 the call raised `RecursionError`.
+  **Consumer action:** none.
+
 ## [0.14.1] - 2026-12-27
 
 ### Changed

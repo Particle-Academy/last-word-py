@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Union
+from typing import Iterator, Union
 
 #: The deepest element nesting libxml 2.11 parses without XML_PARSE_HUGE
 #: (measured: 257 opens, 258 fails).
@@ -38,7 +38,6 @@ class Element:
 
 Node = Union[Element, str]
 
-_ATTR = re.compile(r"""([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 _ENTITY = re.compile(r"&(#x[0-9a-fA-F]+|#[0-9]+|[A-Za-z]+);")
 _PREDEFINED = {"amp": "&", "lt": "<", "gt": ">", "quot": '"', "apos": "'"}
 
@@ -48,19 +47,21 @@ def parse_dom(src: str) -> Element:
     root = Element("#document", "#document")
     stack: list[Element] = [root]
     i = 0
+    # The text since the last tag, in pieces: comments and CDATA sections split it, and
+    # joining it once keeps a text of many pieces at the cost of its length.
+    pieces: list[str] = []
 
     def text(s: str) -> None:
-        if s == "":
-            return
-        parent = stack[-1]
-        if parent is root:
-            if re.search(r"[^ \t\r\n]", s):
-                raise ValueError("text outside the root element")
-            return
-        if parent.children and isinstance(parent.children[-1], str):
-            parent.children[-1] += s
-        else:
-            parent.children.append(s)
+        if stack[-1] is not root:
+            pieces.append(s)
+        elif re.search(r"[^ \t\r\n]", s):
+            raise ValueError("text outside the root element")
+
+    def end_text() -> None:
+        joined = "".join(pieces)
+        pieces.clear()
+        if joined:
+            stack[-1].children.append(joined)
 
     while i < n:
         if src[i] != "<":
@@ -97,6 +98,7 @@ def parse_dom(src: str) -> Element:
             name = src[i + 2 : end].strip()
             if len(stack) == 1 or stack[-1].name != name:
                 raise ValueError(f"mismatched end tag {name}")
+            end_text()
             stack.pop()
             i = end + 1
             continue
@@ -114,6 +116,7 @@ def parse_dom(src: str) -> Element:
         parent = stack[-1]
         if parent is root and root.children:
             raise ValueError("more than one root element")
+        end_text()
         parent.children.append(element)
         if not self_closing:
             stack.append(element)
@@ -148,15 +151,42 @@ def _start_tag(inner: str) -> Element:
         raise ValueError("empty start tag")
     name = match.group(1)
     attrs: dict[str, str] = {}
-    for a in _ATTR.finditer(inner, match.end()):
-        key = a.group(1)
-        raw = a.group(2) if a.group(2) is not None else (a.group(3) or "")
+    for key, raw in _attributes(inner, match.end()):
         # Attribute-value normalisation: literal white space becomes a space.
         value = re.sub(r"[\t\n\r]", " ", _newlines(raw))
         if key not in attrs:
             attrs[key] = _unescape(value)
     colon = name.find(":")
     return Element(name, name[colon + 1 :] if colon >= 0 else name, attrs)
+
+
+def _attributes(inner: str, at: int) -> Iterator[tuple[str, str]]:
+    """The `name="value"` pairs of a start tag from `at`, values as written, in one pass: a
+    long run of anything that is not an attribute costs its length and no more."""
+    n = len(inner)
+    space = " \t\r\n"
+    while at < n:
+        while at < n and (inner[at] in space or inner[at] in "=/"):
+            at += 1
+        start = at
+        while at < n and not (inner[at] in space or inner[at] in "=/"):
+            at += 1
+        name = inner[start:at]
+        while at < n and inner[at] in space:
+            at += 1
+        if at >= n or inner[at] != "=":
+            continue
+        at += 1
+        while at < n and inner[at] in space:
+            at += 1
+        if at >= n or inner[at] not in "\"'":
+            continue
+        end = inner.find(inner[at], at + 1)
+        if end < 0:
+            return
+        if name:
+            yield name, inner[at + 1 : end]
+        at = end + 1
 
 
 def _unescape(s: str) -> str:

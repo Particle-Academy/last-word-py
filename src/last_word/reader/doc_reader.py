@@ -90,12 +90,14 @@ class DocReader:
 
     def _consume(self, word: WordBinary, char: str, fc: int) -> None:
         if char == "\x13":  # field begin
-            self._fields.append({"instruction": "", "inResult": False, "link": None})
+            # A field without a target of its own shows the one of the field around it.
+            around = self._fields[-1]["link"] if self._fields else None
+            self._fields.append({"instruction": [], "inResult": False, "link": around})
             return
         if char == "\x14":  # field separator: instruction done, result follows
-            if self._fields:
+            if self._fields and not self._fields[-1]["inResult"]:
                 self._fields[-1]["inResult"] = True
-                self._fields[-1]["link"] = hyperlink(self._fields[-1]["instruction"])
+                self._fields[-1]["link"] = hyperlink("".join(self._fields[-1]["instruction"])) or self._fields[-1]["link"]
             return
         if char == "\x15":  # field end
             if self._fields:
@@ -104,7 +106,7 @@ class DocReader:
 
         # Inside a field's instruction nothing is displayed.
         if self._fields and not self._fields[-1]["inResult"]:
-            self._fields[-1]["instruction"] += char
+            self._fields[-1]["instruction"].append(char)
             return
 
         if char == "\r":
@@ -124,22 +126,18 @@ class DocReader:
             self._append(char, word, fc)
 
     def _append(self, text: str, word: WordBinary, fc: int) -> None:
-        link = None
-        for field in reversed(self._fields):
-            if field["link"] is not None:
-                link = field["link"]
-                break
+        link = self._fields[-1]["link"] if self._fields else None
         flags = word.characters_at(fc)
 
         # One entry per formatting change, not per character.
         if self._runs and list(self._runs[-1]["flags"].items()) == list(flags.items()) and self._runs[-1]["link"] == link:
-            self._runs[-1]["text"] += text
+            self._runs[-1]["text"].append(text)
             return
-        self._runs.append({"text": text, "flags": flags, "link": link})
+        self._runs.append({"text": [text], "flags": flags, "link": link})
 
     def _end_paragraph(self, props: dict[str, Any], mark: str | None) -> None:
         runs = merge_runs(
-            [{"text": r["text"], **r["flags"], **({"link": r["link"]} if r["link"] is not None else {})} for r in self._runs]
+            [{"text": "".join(r["text"]), **r["flags"], **({"link": r["link"]} if r["link"] is not None else {})} for r in self._runs]
         )
         self._runs = []
         text = has_text(runs)
