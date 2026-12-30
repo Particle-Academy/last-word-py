@@ -11,6 +11,8 @@ minor.
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-30
+
 ### Fixed
 
 - **What a table cell holds can no longer end its cell or its row in markdown.** Code holding a pipe, and a link
@@ -20,8 +22,6 @@ minor.
   the pipe become plain text between two code spans, and in an address the pipe becomes `%7C`.
   A line end (`\r`, `\r\n` or `\n`) in a run is a space; in an address in a cell it is
   `%0D` or `%0A`. **Consumer action:** none, unless you compare the markdown of such cells.
-
-## [0.14.2] - 2026-12-30
 
 ### Security
 
