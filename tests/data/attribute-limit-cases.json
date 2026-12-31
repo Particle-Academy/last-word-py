@@ -504,6 +504,22 @@
         ["</r>", 1]
       ],
       "lookups": 210100
+    },
+    {
+      "name": "after the last declaration its scope counts to the end",
+      "encoding": "utf-8",
+      "pieces": [
+        ["<r>", 1],
+        ["<a/>", 1000],
+        ["<b", 1],
+        [" xmlns:n#=\"u\"", 100],
+        [">", 1],
+        ["<a/>", 10],
+        ["</b>", 1],
+        ["<a/>", 2000],
+        ["</r>", 1]
+      ],
+      "lookups": 211100
     }
   ],
   "hostile": {

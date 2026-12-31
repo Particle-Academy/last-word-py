@@ -106,10 +106,13 @@ def _lookups(text: bytes) -> int:
     if quick <= _FEW:
         return quick
     lookups = 0
+    last = text.rfind(b"xmlns")  # past it the scope only shrinks
     scope = 0  # the declarations in scope
     around: list[int] = []  # the same for each element around this place
     at = 0
     while at < length:
+        if at > last:
+            return lookups + scope * _names(text, at, length)
         run = _PLAIN_RUN.match(text, at)
         if run is not None:
             lookups += scope * _names(text, at, run.end()) if scope else 0
