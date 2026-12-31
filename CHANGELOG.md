@@ -11,9 +11,12 @@ minor.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-31
+
 ### Security
 
-- Unusually large documents may now be refused with the existing
+- **A small document from somebody else could use up the server's memory.** The readers had no limit on
+  how much a document may contain once it is unpacked. They have one now: a document over it is refused with the existing
   `ArchiveRefused` limit error. Readers count model-bearing elements,
   structure, style metadata and attributes before constructing XML trees.
   Defaults across unique parts read are 400,000 model-bearing elements,
