@@ -34,6 +34,11 @@ minor.
   **Consumer action:** none. If a file you trust is refused, raise the limit:
   `read(data, max_attributes=1000)`. `from_bytes()`, `to_bytes()` and `write()` (for a template) and
   `convert_template()` take it too. A template over it raises `TemplateException`, as for the other limits.
+- **BREAKING: a file with more than 250 million namespace lookups is refused** the same way, with the limit
+  `maxNamespaceLookups`: the declarations in scope, added up over the elements and attributes of the file.
+  Files from Office, LibreOffice and this package are far below it.
+  **Consumer action:** none. If a file you trust is refused, raise the limit:
+  `read(data, max_namespace_lookups=1_000_000_000)`, wherever `max_attributes` goes.
 
 ### Changed
 

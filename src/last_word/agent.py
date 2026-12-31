@@ -71,8 +71,9 @@ def _installed_version() -> str:
         return "0.0.0+unknown"
 
 
-#: The most attributes one XML element of a package may have, unless a caller says otherwise.
+#: What the XML of a package may hold, unless a caller says otherwise: see `read()`.
 MAX_ATTRIBUTES = DEFAULTS["maxAttributes"]
+MAX_NAMESPACE_LOOKUPS = DEFAULTS["maxNamespaceLookups"]
 VERSION = _installed_version()
 
 
@@ -160,10 +161,11 @@ def _writable(doc: dict[str, Any], images: Images, image_limits: ImageLimits) ->
     return doc
 
 
-def _check_attributes(max_attributes: int) -> int:
-    if isinstance(max_attributes, bool) or not isinstance(max_attributes, int) or max_attributes < 1:
-        raise ValueError("The option max_attributes must be an integer of 1 or more.")
-    return max_attributes
+def _xml_limits(max_attributes: int, max_namespace_lookups: int) -> dict[str, int]:
+    for name, value in (("max_attributes", max_attributes), ("max_namespace_lookups", max_namespace_lookups)):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError(f"The option {name} must be an integer of 1 or more.")
+    return {"maxAttributes": max_attributes, "maxNamespaceLookups": max_namespace_lookups}
 
 
 def to_bytes(
@@ -175,6 +177,7 @@ def to_bytes(
     images: Images = None,
     image_limits: ImageLimits = None,
     max_attributes: int = MAX_ATTRIBUTES,
+    max_namespace_lookups: int = MAX_NAMESPACE_LOOKUPS,
 ) -> bytes:
     """Return the DOCX bytes for a document.
 
@@ -189,7 +192,7 @@ def to_bytes(
     letterhead. The document's own bands and page settings win. With
     `template_first_page_only` the letterhead is on the first page alone. A template that
     cannot be used raises `TemplateException`; None or empty is no template. `max_attributes`
-    is how many attributes one XML element of it may have.
+    and `max_namespace_lookups` limit its XML, as for `read()`.
 
     `images` registers images by name -- PNG or JPEG bytes, a data URL, or `{"data": ...,
     "widthPx"?, "heightPx"?, "alt"?}` -- and the document places one with `{"type":
@@ -199,7 +202,7 @@ def to_bytes(
     `ImageRefused`.
     """
     doc = _writable(doc, images, image_limits)
-    return DocxWriter(DocxTemplate.open(template, template_parts, template_first_page_only, _check_attributes(max_attributes))).to_bytes(doc)
+    return DocxWriter(DocxTemplate.open(template, template_parts, template_first_page_only, _xml_limits(max_attributes, max_namespace_lookups))).to_bytes(doc)
 
 
 def write(
@@ -212,6 +215,7 @@ def write(
     images: Images = None,
     image_limits: ImageLimits = None,
     max_attributes: int = MAX_ATTRIBUTES,
+    max_namespace_lookups: int = MAX_NAMESPACE_LOOKUPS,
 ) -> dict[str, Any]:
     """Write a document to disk as a DOCX file.
 
@@ -222,7 +226,7 @@ def write(
     Raises `SchemaException` on validation errors. The options are `to_bytes()`'s.
     """
     doc = _writable(doc, images, image_limits)
-    return DocxWriter(DocxTemplate.open(template, template_parts, template_first_page_only, _check_attributes(max_attributes))).write(doc, path)
+    return DocxWriter(DocxTemplate.open(template, template_parts, template_first_page_only, _xml_limits(max_attributes, max_namespace_lookups))).write(doc, path)
 
 
 def read(
@@ -232,6 +236,7 @@ def read(
     preserve_tracked_changes: bool = False,
     max_repeated_bytes: int = MAX_REPEATED,
     max_attributes: int = MAX_ATTRIBUTES,
+    max_namespace_lookups: int = MAX_NAMESPACE_LOOKUPS,
 ) -> dict[str, Any]:
     """Parse a document back into the Doc model.
 
@@ -257,7 +262,9 @@ def read(
     `unrepresented`.
 
     A .docx or .odt with more than `max_attributes` attributes (256 by default) on one XML
-    element raises `ArchiveRefused`, whose `limit` says so.
+    element raises `ArchiveRefused`, whose `limit` says so. So does one with more than
+    `max_namespace_lookups` namespace lookups (250,000,000): the namespace declarations in
+    scope, added up over its elements and attributes.
 
     Raises `UnsupportedFormatException` (a `ValueError`) for bytes that are none
     of those formats, naming what they are when that is knowable (`xls`, `pptx`,
@@ -274,7 +281,7 @@ def read(
         )
     if isinstance(max_repeated_bytes, bool) or not isinstance(max_repeated_bytes, int) or max_repeated_bytes < 1:
         raise ValueError("The read option max_repeated_bytes must be an integer of 1 or more.")
-    _check_attributes(max_attributes)
+    limits = _xml_limits(max_attributes, max_namespace_lookups)
     if isinstance(bytes_or_path, (bytes, bytearray)):
         data = bytes(bytes_or_path)
     elif isinstance(bytes_or_path, (str, os.PathLike)):
@@ -291,9 +298,9 @@ def read(
 
     detected = _format.detect(data)
     if detected == _format.DOCX:
-        return _settled(DocxReader(refuse_tracked_changes, preserve_tracked_changes, max_repeated_bytes, max_attributes).read(data))
+        return _settled(DocxReader(refuse_tracked_changes, preserve_tracked_changes, max_repeated_bytes, limits).read(data))
     if detected == _format.ODT:
-        return _settled(OdtReader(max_attributes).read(data))
+        return _settled(OdtReader(limits).read(data))
     if detected == _format.RTF:
         return _settled(RtfReader().read(data))
     if detected == _format.DOC:
@@ -389,7 +396,8 @@ def _bounded_bytes(bytes_or_path: bytes | bytearray | str | os.PathLike[str]) ->
 
 
 def convert_template(
-    bytes_or_path: bytes | bytearray | str | os.PathLike[str], to: str | None = None, *, max_attributes: int = MAX_ATTRIBUTES
+    bytes_or_path: bytes | bytearray | str | os.PathLike[str], to: str | None = None, *,
+    max_attributes: int = MAX_ATTRIBUTES, max_namespace_lookups: int = MAX_NAMESPACE_LOOKUPS,
 ) -> bytes:
     """Turn a Word `.dotx` / LibreOffice `.ott` template into its `.docx` / `.odt`
     twin, or back. `to` is `"document"`, `"template"`, or None to flip.
@@ -404,7 +412,7 @@ def convert_template(
 
     Raises `OfficeTemplateRefused`, `ArchiveRefused`, and
     `UnsupportedFormatException` for anything that is not a Word or ODF text
-    package -- as PHP's `Agent::convertTemplate()`. `max_attributes`: see `read()`.
+    package -- as PHP's `Agent::convertTemplate()`. The two limits: see `read()`.
     """
     data = _bounded_bytes(bytes_or_path)
     detected = _format.detect(data)
@@ -414,7 +422,7 @@ def convert_template(
             "convert_template() converts Word (.dotx/.docx) and OpenDocument text (.ott/.odt) packages"
             + ("; these bytes are neither." if detected == _format.UNKNOWN else f"; this is a .{detected} file."),
         )
-    return office_template.convert(data, to, _check_attributes(max_attributes))
+    return office_template.convert(data, to, _xml_limits(max_attributes, max_namespace_lookups))
 
 
 def from_bytes(
@@ -424,6 +432,7 @@ def from_bytes(
     preserve_tracked_changes: bool = False,
     max_repeated_bytes: int = MAX_REPEATED,
     max_attributes: int = MAX_ATTRIBUTES,
+    max_namespace_lookups: int = MAX_NAMESPACE_LOOKUPS,
 ) -> dict[str, Any]:
     """Alias of `read()` for symmetry with `to_bytes()`."""
     return read(
@@ -432,6 +441,7 @@ def from_bytes(
         preserve_tracked_changes=preserve_tracked_changes,
         max_repeated_bytes=max_repeated_bytes,
         max_attributes=max_attributes,
+        max_namespace_lookups=max_namespace_lookups,
     )
 
 

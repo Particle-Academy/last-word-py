@@ -19,7 +19,7 @@ from typing import Any
 from xml.etree import ElementTree as ET
 
 from ..archive import part_xml
-from ..archive.source_archive import DEFAULTS, SourceArchive
+from ..archive.source_archive import SourceArchive
 from ..exceptions import ArchiveRefused, TemplateException
 from .template_section import KINDS, TemplateSection, checked
 
@@ -45,7 +45,7 @@ class DocxTemplate:
 
     @classmethod
     def open(
-        cls, template: Any, parts: Any = None, first_page_only: Any = False, max_attributes: int = DEFAULTS["maxAttributes"]
+        cls, template: Any, parts: Any = None, first_page_only: Any = False, archive_limits: dict[str, int] | None = None
     ) -> DocxTemplate | None:
         """The template options as an opened template, or None when there is no template.
 
@@ -61,7 +61,7 @@ class DocxTemplate:
             raise TemplateException("template_first_page_only must be true or false.")
         taken = _parts(["styles"] if parts is None else parts)
         try:
-            return cls._from(SourceArchive.open(_bytes_of(template), {"maxAttributes": max_attributes}), taken, first_page_only)
+            return cls._from(SourceArchive.open(_bytes_of(template), archive_limits), taken, first_page_only)
         except ArchiveRefused as error:
             if error.limit is not None:
                 raise TemplateException(

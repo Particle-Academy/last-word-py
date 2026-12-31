@@ -343,10 +343,15 @@ encrypted file, `xls`, `ppt`, `msg` or `cfb` for another compound file, `xlsx`,
 
 `.docx` and `.odt` archives are validated before anything is parsed, with the
 same limits as the PHP and Node engines: 64 MiB per part, 256 MiB expanded,
-16,384 members, 1000:1 expansion, 256 attributes on one XML element. Corrupt,
-duplicate, unsafe or unsupported members raise `ArchiveRefused` (a `RuntimeError`)
-with a constant `reason`. The option `max_attributes` of `read()`, `to_bytes()`,
-`write()` and `convert_template()` raises the last of them.
+16,384 members, 1000:1 expansion, 256 attributes on one XML element and 250 million
+namespace lookups (the namespace declarations in scope, added up over the elements
+and attributes of a file; files from Office and LibreOffice take a few for each byte
+of XML at most). Corrupt, duplicate, unsafe or unsupported members raise
+`ArchiveRefused` (a `RuntimeError`) with a constant `reason`. The options
+`max_attributes` and `max_namespace_lookups` of `read()`, `to_bytes()`, `write()` and
+`convert_template()` raise the last two for a file you trust. A function that takes a
+document, such as `to_markdown()`, takes the one you read that way; in place of the
+command `template:convert`, call `convert_template()`.
 
 ## Writing onto a house template
 

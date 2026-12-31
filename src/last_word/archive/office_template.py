@@ -41,7 +41,7 @@ from typing import Any
 
 from ..exceptions import OfficeTemplateRefused
 from . import part_xml
-from .source_archive import DEFAULTS, SourceArchive
+from .source_archive import SourceArchive
 
 DOCUMENT = "document"
 TEMPLATE = "template"
@@ -119,7 +119,7 @@ def kind(archive: SourceArchive) -> str:
     return DOCUMENT
 
 
-def convert(data: bytes, to: str | None = None, max_attributes: int = DEFAULTS["maxAttributes"]) -> bytes:
+def convert(data: bytes, to: str | None = None, limits: dict[str, int] | None = None) -> bytes:
     """Turn a template into its document twin, or a document into its template.
     `to` None flips whichever it is.
 
@@ -127,7 +127,6 @@ def convert(data: bytes, to: str | None = None, max_attributes: int = DEFAULTS["
     """
     if to is not None and to not in (DOCUMENT, TEMPLATE):
         raise OfficeTemplateRefused("bad_target")
-    limits = {"maxAttributes": max_attributes}
     archive = SourceArchive.open(data, limits)
     current = kind(archive)
     if to is None:

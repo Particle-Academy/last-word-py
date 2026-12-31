@@ -26,6 +26,8 @@ DEFAULTS: dict[str, int] = {
     "maxCompressionRatio": 1000,
     # On one XML element, namespace declarations included.
     "maxAttributes": 256,
+    # The namespace declarations in scope, added up over the elements and attributes of a file.
+    "maxNamespaceLookups": 250_000_000,
 }
 
 
@@ -33,12 +35,13 @@ class SourceArchive:
     """@internal -- a verified archive: its original bytes, parts and raw records."""
 
     def __init__(self, original: bytes, parts: dict[str, bytes], records: list[dict[str, Any]], comment: bytes,
-                 max_attributes: int) -> None:
+                 limits: dict[str, int]) -> None:
         self._original = original
         self._parts = parts
         self._records = records
         self._comment = comment
-        self._max_attributes = max_attributes
+        self._limits = limits
+        self._lookups = 0  # namespace lookups, of the parts checked
         self._checked: set[str] = set()
 
     @classmethod
@@ -67,17 +70,17 @@ class SourceArchive:
             if len(payload) != record["size"] or zlib.crc32(payload) != record["crc"]:
                 raise ArchiveRefused("archive_corrupt")
             parts[record["name"]] = payload
-        return cls(data, parts, records, comment, bounds["maxAttributes"])
+        return cls(data, parts, records, comment, bounds)
 
     def names(self) -> list[str]:
         return list(self._parts)
 
     def read(self, name: str) -> bytes | None:
         """A part to be parsed as XML, or None when there is none. Raises `ArchiveRefused`
-        when an element of it has more attributes than `maxAttributes`."""
+        past `maxAttributes` or `maxNamespaceLookups`."""
         part = self._parts.get(name)
         if part is not None and name not in self._checked:
-            tag_limit.check(part, self._max_attributes)
+            self._lookups = tag_limit.check(part, self._limits["maxAttributes"], self._limits["maxNamespaceLookups"], self._lookups)
             self._checked.add(name)
         return part
 

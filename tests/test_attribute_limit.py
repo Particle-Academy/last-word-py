@@ -1,4 +1,4 @@
-"""How many attributes one XML element of a file may have.
+"""How many attributes one XML element of a file may have, and how much work its namespaces may be.
 
 The cases are in ``attribute-limit-cases.json``, one file for the PHP, Node and Python
 engines of Last Word and Dark Slide.
@@ -22,6 +22,7 @@ from last_word.exceptions import ArchiveRefused, TemplateException
 
 _DATA = Path(__file__).resolve().parent / "data"
 FIXTURE = json.loads((_DATA / "attribute-limit-cases.json").read_text(encoding="utf-8"))
+NO_LIMIT = 1 << 60
 OVER = ("archive_limit", "maxAttributes", 256, 257)
 ANSWERS = {"ok": None, "limit": OVER, "encoding": ("archive_unsupported", None, None, None)}
 
@@ -59,15 +60,15 @@ def answer(work: Callable[[], Any]) -> tuple[Any, ...] | None:
 
 @pytest.mark.parametrize("case", FIXTURE["cases"], ids=[c["name"] for c in FIXTURE["cases"]])
 def test_counts_the_attributes_of_one_element_as_they_are_written(case: dict[str, Any]) -> None:
-    assert answer(lambda: tag_limit.check(part(case, 256), 256)) == ANSWERS[case["at256"]]
-    assert answer(lambda: tag_limit.check(part(case, 257), 256)) == ANSWERS[case["at257"]]
+    assert answer(lambda: tag_limit.check(part(case, 256), 256, NO_LIMIT)) == ANSWERS[case["at256"]]
+    assert answer(lambda: tag_limit.check(part(case, 257), 256, NO_LIMIT)) == ANSWERS[case["at257"]]
     if case["at257"] == "limit":
-        assert answer(lambda: tag_limit.check(part(case, 257), 257)) is None
+        assert answer(lambda: tag_limit.check(part(case, 257), 257, NO_LIMIT)) is None
 
 
 def test_says_which_limit_its_value_and_what_the_file_needs() -> None:
     with pytest.raises(ArchiveRefused) as caught:
-        tag_limit.check(b"<a" + b' a="1"' * 1500 + b"/>", 1000)
+        tag_limit.check(b"<a" + b' a="1"' * 1500 + b"/>", 1000, NO_LIMIT)
     assert str(caught.value) == "Source archive refused: archive_limit (maxAttributes is 1,000; this file needs at least 1,500)"
 
 
@@ -86,7 +87,7 @@ LONG = {
 def test_checks_a_long_part_in_the_time_its_length_takes(name: str) -> None:
     data = LONG[name]()
     start = time.perf_counter()
-    answer(lambda: tag_limit.check(data, 256))
+    answer(lambda: tag_limit.check(data, 256, NO_LIMIT))
     assert time.perf_counter() - start < 3
 
 
@@ -134,3 +135,59 @@ def test_refuses_a_limit_that_is_not_a_whole_number_from_1(value: Any) -> None:
     ):
         with pytest.raises(ValueError, match="The option max_attributes must be an integer of 1 or more"):
             call()
+
+
+def pieces(listed: list[Any], encoding: str = "utf-8") -> bytes:
+    xml = "".join("".join(text.replace("#", str(i + 1)) for i in range(times)) for text, times in listed)
+    return (b"" if encoding == "utf-8" else b"\xff\xfe") + xml.encode(encoding)
+
+
+def replaced(data: bytes, name: str, content: bytes) -> bytes:
+    """The file with other bytes for one part."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
+        for member in source.namelist():
+            target.writestr(member, content if member == name else source.read(member), zipfile.ZIP_STORED if member == "mimetype" else zipfile.ZIP_DEFLATED)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("case", FIXTURE["namespaces"], ids=[c["name"] for c in FIXTURE["namespaces"]])
+def test_adds_up_the_namespace_declarations_in_scope(case: dict[str, Any]) -> None:
+    data, lookups = pieces(case["pieces"], case["encoding"]), case["lookups"]
+    assert tag_limit.check(data, 256, lookups) == lookups
+    assert tag_limit.check(data, 256, lookups + 5, 5) == lookups + 5
+    assert answer(lambda: tag_limit.check(data, 256, lookups - 1)) == ("archive_limit", "maxNamespaceLookups", lookups - 1, lookups)
+
+
+@pytest.mark.parametrize(("kind", "name"), [("docx", "word/document.xml"), ("docx", "word/_rels/document.xml.rels"), ("odt", "content.xml")])
+def test_refuses_a_part_that_would_keep_a_parser_busy(kind: str, name: str) -> None:
+    file = replaced(FILES[kind], name, pieces(FIXTURE["hostile"]["pieces"]))
+    refused = answer(lambda: last_word.read(file))
+    assert refused is not None and refused[:3] == ("archive_limit", "maxNamespaceLookups", 250_000_000)
+
+
+@pytest.mark.parametrize("kind", ["odt"])
+def test_counts_all_the_parts_of_a_file_together_and_reads_one_past_the_limit_when_told(kind: str) -> None:
+    file, lookups = FILES[kind], FIXTURE["lookups"][kind]
+    assert last_word.read(file, max_namespace_lookups=lookups) == last_word.read(file)
+    assert answer(lambda: last_word.read(file, max_namespace_lookups=lookups - 1)) == ("archive_limit", "maxNamespaceLookups", lookups - 1, lookups)
+
+
+def test_holds_a_template_and_a_conversion_to_it_too() -> None:
+    doc = {"blocks": [{"type": "paragraph", "runs": [{"text": "x"}]}]}
+    hostile = pieces(FIXTURE["hostile"]["pieces"])
+    with pytest.raises(TemplateException, match="The template is over the limit maxNamespaceLookups: it is 250000000, and this file needs at least "):
+        last_word.to_bytes(doc, template=replaced(FILES["docx"], "word/styles.xml", hostile))
+    refused = answer(lambda: last_word.convert_template(replaced(FILES["docx"], "[Content_Types].xml", hostile)))
+    assert refused is not None and refused[1] == "maxNamespaceLookups"
+    with pytest.raises(TemplateException):
+        last_word.to_bytes(doc, template=FILES["docx"], max_namespace_lookups=1)
+    refused = answer(lambda: last_word.convert_template(FILES["docx"], max_namespace_lookups=1))
+    assert refused is not None and refused[1] == "maxNamespaceLookups"
+    assert last_word.convert_template(FILES["docx"], max_namespace_lookups=1000)
+
+
+@pytest.mark.parametrize("value", [0, 1.5, "300", True, None])
+def test_refuses_such_a_limit_that_is_not_a_whole_number_from_1(value: Any) -> None:
+    with pytest.raises(ValueError, match="The option max_namespace_lookups must be an integer of 1 or more"):
+        last_word.read(FILES["docx"], max_namespace_lookups=value)

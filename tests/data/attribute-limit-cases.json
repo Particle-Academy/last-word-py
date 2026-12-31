@@ -1,5 +1,5 @@
 {
-  "about": "What the limit on the attributes of one XML element (maxAttributes, 256) does. Shared by the PHP, Node and Python engines of Last Word and Dark Slide; the copies must stay the same. A part is `before`, then `elements` times `open`, the attributes and `close`, then `after`; # in `attribute` is its number. UTF-16 has a byte order mark.",
+  "about": "What the limits on the XML of a file do: the attributes of one element (maxAttributes, 256; `cases`) and the namespace declarations in scope, added up over the elements and attributes of the file (maxNamespaceLookups, 250,000,000; `namespaces`). Shared by the PHP, Node and Python engines of Last Word and Dark Slide; the copies must stay the same. In `cases` a part is `before`, then `elements` times `open`, the attributes and `close`, then `after`; # in `attribute` is its number. In `namespaces` it is each of `pieces` as often as said, and # is the number of the repetition. UTF-16 has a byte order mark. `hostile` is a small part past the default, `lookups` what a file takes in all: report.odt and foreign-libreoffice.pptx.",
   "document": {
     "title": "T",
     "page": {
@@ -369,5 +369,154 @@
       "ppt/slideLayouts/slideLayout1.xml",
       "ppt/notesSlides/notesSlide1.xml"
     ]
+  },
+  "namespaces": [
+    {
+      "name": "elements under a root that declares many",
+      "encoding": "utf-8",
+      "pieces": [
+        ["<r", 1],
+        [" xmlns:n#=\"u\"", 100],
+        [">", 1],
+        ["<a/>", 2000],
+        ["</r>", 1]
+      ],
+      "lookups": 210100
+    },
+    {
+      "name": "elements with a prefix, and their end tags",
+      "encoding": "utf-8",
+      "pieces": [
+        ["<r", 1],
+        [" xmlns:n#=\"u\"", 100],
+        [">", 1],
+        ["<n1:a>x</n1:a>", 2000],
+        ["</r>", 1]
+      ],
+      "lookups": 210100
+    },
+    {
+      "name": "attributes count as well",
+      "encoding": "utf-8",
+      "pieces": [
+        ["<r", 1],
+        [" xmlns:n#=\"u\"", 100],
+        [">", 1],
+        ["<a n1:b=\"\" c = '1'/>", 1000],
+        ["</r>", 1]
+      ],
+      "lookups": 310100
+    },
+    {
+      "name": "declarations on elements in elements",
+      "encoding": "utf-8",
+      "pieces": [
+        ["<r>", 1],
+        ["<e xmlns:n#=\"u\">", 200],
+        ["<a/>", 1000],
+        ["</e>", 200],
+        ["</r>", 1]
+      ],
+      "lookups": 240200
+    },
+    {
+      "name": "a scope that ends does not count further",
+      "encoding": "utf-8",
+      "pieces": [
+        ["<r xmlns=\"u\">", 1],
+        ["<e xmlns:n#=\"u\"><a/></e>", 1000],
+        ["</r>", 1]
+      ],
+      "lookups": 6002
+    },
+    {
+      "name": "an empty element that declares",
+      "encoding": "utf-8",
+      "pieces": [
+        ["<r xmlns=\"u\">", 1],
+        ["<e xmlns:n#=\"u\" />", 1000],
+        ["</r>", 1]
+      ],
+      "lookups": 4002
+    },
+    {
+      "name": "text that looks like a declaration",
+      "encoding": "utf-8",
+      "pieces": [
+        ["<r", 1],
+        [" xmlns:n#=\"u\"", 100],
+        [">", 1],
+        ["<a b=\" xmlns:c=\"> xmlns:c=\"\" <!-- <a xmlns:c=\"\"> --><![CDATA[ <a xmlns:c=\"\"> ]]><?p <a xmlns:c=\"\"> ?></a>", 200],
+        ["</r>", 1]
+      ],
+      "lookups": 270100
+    },
+    {
+      "name": "few enough not to be followed: names times declarations",
+      "encoding": "utf-8",
+      "pieces": [
+        ["<r>", 1],
+        ["<e xmlns=\"u\"/>", 200],
+        ["</r>", 1]
+      ],
+      "lookups": 80200
+    },
+    {
+      "name": "after a stray declaration nothing is let go",
+      "encoding": "utf-8",
+      "pieces": [
+        ["<r><!x>", 1],
+        ["<e xmlns:n#=\"u\"></e>", 1000],
+        ["</r>", 1]
+      ],
+      "lookups": 2001000
+    },
+    {
+      "name": "nor after more end tags than elements",
+      "encoding": "utf-8",
+      "pieces": [
+        ["</r><r>", 1],
+        ["<e xmlns:n#=\"u\"></e>", 1000],
+        ["</r>", 1]
+      ],
+      "lookups": 2001000
+    },
+    {
+      "name": "nor in elements deeper than any parser goes",
+      "encoding": "utf-8",
+      "pieces": [
+        ["<r>", 1],
+        ["<e xmlns:n#=\"u\">", 400],
+        ["</e>", 400],
+        ["<a/>", 1000],
+        ["</r>", 1]
+      ],
+      "lookups": 570500
+    },
+    {
+      "name": "UTF-16",
+      "encoding": "utf-16le",
+      "pieces": [
+        ["<r", 1],
+        [" xmlns:n#=\"u\"", 100],
+        [">", 1],
+        ["<a>\u6f22</a>", 2000],
+        ["</r>", 1]
+      ],
+      "lookups": 210100
+    }
+  ],
+  "hostile": {
+    "pieces": [
+      ["<r>", 1],
+      ["<e xmlns:n1=\"u\" xmlns:n2=\"u\" xmlns:n3=\"u\" xmlns:n4=\"u\" xmlns:n5=\"u\" xmlns:n6=\"u\" xmlns:n7=\"u\" xmlns:n8=\"u\" xmlns:n9=\"u\" xmlns:n10=\"u\" xmlns:n11=\"u\" xmlns:n12=\"u\" xmlns:n13=\"u\" xmlns:n14=\"u\" xmlns:n15=\"u\" xmlns:n16=\"u\" xmlns:n17=\"u\" xmlns:n18=\"u\" xmlns:n19=\"u\" xmlns:n20=\"u\" xmlns:n21=\"u\" xmlns:n22=\"u\" xmlns:n23=\"u\" xmlns:n24=\"u\" xmlns:n25=\"u\" xmlns:n26=\"u\" xmlns:n27=\"u\" xmlns:n28=\"u\" xmlns:n29=\"u\" xmlns:n30=\"u\" xmlns:n31=\"u\" xmlns:n32=\"u\" xmlns:n33=\"u\" xmlns:n34=\"u\" xmlns:n35=\"u\" xmlns:n36=\"u\" xmlns:n37=\"u\" xmlns:n38=\"u\" xmlns:n39=\"u\" xmlns:n40=\"u\" xmlns:n41=\"u\" xmlns:n42=\"u\" xmlns:n43=\"u\" xmlns:n44=\"u\" xmlns:n45=\"u\" xmlns:n46=\"u\" xmlns:n47=\"u\" xmlns:n48=\"u\" xmlns:n49=\"u\" xmlns:n50=\"u\" xmlns:n51=\"u\" xmlns:n52=\"u\" xmlns:n53=\"u\" xmlns:n54=\"u\" xmlns:n55=\"u\" xmlns:n56=\"u\" xmlns:n57=\"u\" xmlns:n58=\"u\" xmlns:n59=\"u\" xmlns:n60=\"u\" xmlns:n61=\"u\" xmlns:n62=\"u\" xmlns:n63=\"u\" xmlns:n64=\"u\" xmlns:n65=\"u\" xmlns:n66=\"u\" xmlns:n67=\"u\" xmlns:n68=\"u\" xmlns:n69=\"u\" xmlns:n70=\"u\" xmlns:n71=\"u\" xmlns:n72=\"u\" xmlns:n73=\"u\" xmlns:n74=\"u\" xmlns:n75=\"u\" xmlns:n76=\"u\" xmlns:n77=\"u\" xmlns:n78=\"u\" xmlns:n79=\"u\" xmlns:n80=\"u\" xmlns:n81=\"u\" xmlns:n82=\"u\" xmlns:n83=\"u\" xmlns:n84=\"u\" xmlns:n85=\"u\" xmlns:n86=\"u\" xmlns:n87=\"u\" xmlns:n88=\"u\" xmlns:n89=\"u\" xmlns:n90=\"u\" xmlns:n91=\"u\" xmlns:n92=\"u\" xmlns:n93=\"u\" xmlns:n94=\"u\" xmlns:n95=\"u\" xmlns:n96=\"u\" xmlns:n97=\"u\" xmlns:n98=\"u\" xmlns:n99=\"u\" xmlns:n100=\"u\" xmlns:n101=\"u\" xmlns:n102=\"u\" xmlns:n103=\"u\" xmlns:n104=\"u\" xmlns:n105=\"u\" xmlns:n106=\"u\" xmlns:n107=\"u\" xmlns:n108=\"u\" xmlns:n109=\"u\" xmlns:n110=\"u\" xmlns:n111=\"u\" xmlns:n112=\"u\" xmlns:n113=\"u\" xmlns:n114=\"u\" xmlns:n115=\"u\" xmlns:n116=\"u\" xmlns:n117=\"u\" xmlns:n118=\"u\" xmlns:n119=\"u\" xmlns:n120=\"u\" xmlns:n121=\"u\" xmlns:n122=\"u\" xmlns:n123=\"u\" xmlns:n124=\"u\" xmlns:n125=\"u\" xmlns:n126=\"u\" xmlns:n127=\"u\" xmlns:n128=\"u\" xmlns:n129=\"u\" xmlns:n130=\"u\" xmlns:n131=\"u\" xmlns:n132=\"u\" xmlns:n133=\"u\" xmlns:n134=\"u\" xmlns:n135=\"u\" xmlns:n136=\"u\" xmlns:n137=\"u\" xmlns:n138=\"u\" xmlns:n139=\"u\" xmlns:n140=\"u\" xmlns:n141=\"u\" xmlns:n142=\"u\" xmlns:n143=\"u\" xmlns:n144=\"u\" xmlns:n145=\"u\" xmlns:n146=\"u\" xmlns:n147=\"u\" xmlns:n148=\"u\" xmlns:n149=\"u\" xmlns:n150=\"u\" xmlns:n151=\"u\" xmlns:n152=\"u\" xmlns:n153=\"u\" xmlns:n154=\"u\" xmlns:n155=\"u\" xmlns:n156=\"u\" xmlns:n157=\"u\" xmlns:n158=\"u\" xmlns:n159=\"u\" xmlns:n160=\"u\" xmlns:n161=\"u\" xmlns:n162=\"u\" xmlns:n163=\"u\" xmlns:n164=\"u\" xmlns:n165=\"u\" xmlns:n166=\"u\" xmlns:n167=\"u\" xmlns:n168=\"u\" xmlns:n169=\"u\" xmlns:n170=\"u\" xmlns:n171=\"u\" xmlns:n172=\"u\" xmlns:n173=\"u\" xmlns:n174=\"u\" xmlns:n175=\"u\" xmlns:n176=\"u\" xmlns:n177=\"u\" xmlns:n178=\"u\" xmlns:n179=\"u\" xmlns:n180=\"u\" xmlns:n181=\"u\" xmlns:n182=\"u\" xmlns:n183=\"u\" xmlns:n184=\"u\" xmlns:n185=\"u\" xmlns:n186=\"u\" xmlns:n187=\"u\" xmlns:n188=\"u\" xmlns:n189=\"u\" xmlns:n190=\"u\" xmlns:n191=\"u\" xmlns:n192=\"u\" xmlns:n193=\"u\" xmlns:n194=\"u\" xmlns:n195=\"u\" xmlns:n196=\"u\" xmlns:n197=\"u\" xmlns:n198=\"u\" xmlns:n199=\"u\" xmlns:n200=\"u\" xmlns:n201=\"u\" xmlns:n202=\"u\" xmlns:n203=\"u\" xmlns:n204=\"u\" xmlns:n205=\"u\" xmlns:n206=\"u\" xmlns:n207=\"u\" xmlns:n208=\"u\" xmlns:n209=\"u\" xmlns:n210=\"u\" xmlns:n211=\"u\" xmlns:n212=\"u\" xmlns:n213=\"u\" xmlns:n214=\"u\" xmlns:n215=\"u\" xmlns:n216=\"u\" xmlns:n217=\"u\" xmlns:n218=\"u\" xmlns:n219=\"u\" xmlns:n220=\"u\" xmlns:n221=\"u\" xmlns:n222=\"u\" xmlns:n223=\"u\" xmlns:n224=\"u\" xmlns:n225=\"u\" xmlns:n226=\"u\" xmlns:n227=\"u\" xmlns:n228=\"u\" xmlns:n229=\"u\" xmlns:n230=\"u\" xmlns:n231=\"u\" xmlns:n232=\"u\" xmlns:n233=\"u\" xmlns:n234=\"u\" xmlns:n235=\"u\" xmlns:n236=\"u\" xmlns:n237=\"u\" xmlns:n238=\"u\" xmlns:n239=\"u\" xmlns:n240=\"u\" xmlns:n241=\"u\" xmlns:n242=\"u\" xmlns:n243=\"u\" xmlns:n244=\"u\" xmlns:n245=\"u\" xmlns:n246=\"u\" xmlns:n247=\"u\" xmlns:n248=\"u\" xmlns:n249=\"u\" xmlns:n250=\"u\">", 200],
+      ["<a/>", 6000],
+      ["</e>", 200],
+      ["</r>", 1]
+    ]
+  },
+  "lookups": {
+    "odt": 63652,
+    "pptx": 10363
   }
 }
