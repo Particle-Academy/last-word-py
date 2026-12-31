@@ -6,7 +6,7 @@ from ..exceptions import ArchiveRefused
 from .tag_limit import _NAME_PATTERN, _ATTRIBUTE_PATTERN
 
 _NAME_END = re.compile(rb"[ \t\r\n/<>\"']")
-_CLOSE_END = re.compile(rb"[ \t\r\n>]")
+_CLOSE_END = re.compile(rb"[ \t\r\n><]")
 _ATTR_END = re.compile(rb"[ \t\r\n=/<>'\"]")
 _RAW_END = re.compile(rb"[ \t\r\n<>]")
 _DOUBLE_END = re.compile(rb'["<]')
@@ -123,7 +123,10 @@ class XmlBudget:
                 certain = False
             if kind == b"/":
                 start = opened + 2
-                name = text[start : _end(_CLOSE_END, text, start)]
+                end = _end(_CLOSE_END, text, start)
+                name = text[start:end]
+                if end >= len(text) or text[end] == 60:
+                    certain = False
                 if overflow > 0:
                     overflow -= 1
                     certain = False
@@ -135,7 +138,7 @@ class XmlBudget:
                     and certain
                 ):
                     style_depth = None
-                at = start
+                at = end
                 continue
             if kind in (b"", b"!", b"?"):
                 at = opened + 1
