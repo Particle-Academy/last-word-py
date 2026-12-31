@@ -564,6 +564,10 @@ works with any agent loop, and is the same text as the PHP and Node packages'
   shown more than once; past that, copies are left out and counted in
   `unrepresented`. Each copy counts its size as compact JSON, image data left
   out. `read(raw, max_repeated_bytes=50_000_000)` sets another limit.
+- **A file with more than 256 attributes on one XML element is refused** with
+  `ArchiveRefused`. For a file you trust, raise that: `read(raw,
+  max_attributes=1000)`. `to_bytes()`, `write()` and `convert_template()` take
+  it too.
 - **Header and footer images may be 32 MiB in all**, each distinct image counted
   once, and 16 MiB each. The writer stores each distinct image once.
 - **A chart other than bar, line or pie does not read back.** It is counted in

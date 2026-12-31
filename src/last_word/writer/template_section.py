@@ -225,7 +225,7 @@ class _Carrier:
         if rel["type"] != "image":
             raise TemplateException(f"The template's {kind} embeds something other than an image, which is not carried.")
         source = _resolve(base, rel["target"])
-        data = self._archive.read(source)
+        data = self._archive.raw(source)
         if source not in self._names:
             name = source.rpartition("/")[2]
             ext = name.rpartition(".")[2].lower() if "." in name else ""

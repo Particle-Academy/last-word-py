@@ -1,0 +1,373 @@
+{
+  "about": "What the limit on the attributes of one XML element (maxAttributes, 256) does. Shared by the PHP, Node and Python engines of Last Word and Dark Slide; the copies must stay the same. A part is `before`, then `elements` times `open`, the attributes and `close`, then `after`; # in `attribute` is its number. UTF-16 has a byte order mark.",
+  "document": {
+    "title": "T",
+    "page": {
+      "header": {
+        "right": "head"
+      }
+    },
+    "comments": [
+      {
+        "id": "c1",
+        "author": "Ann",
+        "text": "note"
+      }
+    ],
+    "blocks": [
+      {
+        "type": "paragraph",
+        "runs": [
+          {
+            "text": "a link",
+            "link": "https://example.com/"
+          },
+          {
+            "text": "noted",
+            "comments": [
+              "c1"
+            ]
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "runs": [
+          {
+            "text": "x"
+          },
+          {
+            "text": "",
+            "footnote": {
+              "blocks": [
+                {
+                  "type": "paragraph",
+                  "runs": [
+                    {
+                      "text": "n"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": true,
+        "items": [
+          {
+            "runs": [
+              {
+                "text": "one"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "one element",
+      "encoding": "utf-8",
+      "before": "<r>",
+      "open": "<a",
+      "attribute": " z#=\"1\"",
+      "close": "/>",
+      "elements": 1,
+      "after": "</r>",
+      "at256": "ok",
+      "at257": "limit"
+    },
+    {
+      "name": "a > and a / in the values",
+      "encoding": "utf-8",
+      "before": "<r>",
+      "open": "<a",
+      "attribute": " z#=\">/\"",
+      "close": "/>",
+      "elements": 1,
+      "after": "</r>",
+      "at256": "ok",
+      "at257": "limit"
+    },
+    {
+      "name": "quotes of the other kind in the values",
+      "encoding": "utf-8",
+      "before": "<r>",
+      "open": "<a",
+      "attribute": " z#='\"'",
+      "close": "/>",
+      "elements": 1,
+      "after": "</r>",
+      "at256": "ok",
+      "at257": "limit"
+    },
+    {
+      "name": "blanks and line breaks around the equals sign",
+      "encoding": "utf-8",
+      "before": "<r>",
+      "open": "<a",
+      "attribute": "\r\n\tz# = \"1\"",
+      "close": "/>",
+      "elements": 1,
+      "after": "</r>",
+      "at256": "ok",
+      "at257": "limit"
+    },
+    {
+      "name": "an element with content",
+      "encoding": "utf-8",
+      "before": "<r>",
+      "open": "<a",
+      "attribute": " z#=\"1\"",
+      "close": ">text</a>",
+      "elements": 1,
+      "after": "</r>",
+      "at256": "ok",
+      "at257": "limit"
+    },
+    {
+      "name": "letters outside ASCII",
+      "encoding": "utf-8",
+      "before": "<r>",
+      "open": "<a",
+      "attribute": " \u00e9#=\"\u6f22\"",
+      "close": "/>",
+      "elements": 1,
+      "after": "</r>",
+      "at256": "ok",
+      "at257": "limit"
+    },
+    {
+      "name": "many elements, each within the limit",
+      "encoding": "utf-8",
+      "before": "<r>",
+      "open": "<a",
+      "attribute": " z#=\"1\"",
+      "close": "/>",
+      "elements": 40,
+      "after": "</r>",
+      "at256": "ok",
+      "at257": "limit"
+    },
+    {
+      "name": "text that only looks like it",
+      "encoding": "utf-8",
+      "before": "<r>",
+      "open": "",
+      "attribute": " z#=\"1\"",
+      "close": "",
+      "elements": 1,
+      "after": "</r>",
+      "at256": "ok",
+      "at257": "ok"
+    },
+    {
+      "name": "a comment",
+      "encoding": "utf-8",
+      "before": "<r><!-- ",
+      "open": "<a",
+      "attribute": " z#=\"1\"",
+      "close": "/>",
+      "elements": 1,
+      "after": " --></r>",
+      "at256": "ok",
+      "at257": "ok"
+    },
+    {
+      "name": "a CDATA section",
+      "encoding": "utf-8",
+      "before": "<r><![CDATA[ ",
+      "open": "<a",
+      "attribute": " z#=\"1\"",
+      "close": "/>",
+      "elements": 1,
+      "after": " ]]></r>",
+      "at256": "ok",
+      "at257": "ok"
+    },
+    {
+      "name": "a processing instruction",
+      "encoding": "utf-8",
+      "before": "<r><?p ",
+      "open": "<a",
+      "attribute": " z#=\"1\"",
+      "close": "/>",
+      "elements": 1,
+      "after": " ?></r>",
+      "at256": "ok",
+      "at257": "ok"
+    },
+    {
+      "name": "after a comment",
+      "encoding": "utf-8",
+      "before": "<r><!-- <b> --><![CDATA[<c>]]><?p <d ?>",
+      "open": "<a",
+      "attribute": " z#=\"1\"",
+      "close": "/>",
+      "elements": 1,
+      "after": "</r>",
+      "at256": "ok",
+      "at257": "limit"
+    },
+    {
+      "name": "a comment that begins <!-->",
+      "encoding": "utf-8",
+      "before": "<r><!--><b c='-->",
+      "open": "<a",
+      "attribute": " z#=\"1\"",
+      "close": "/>",
+      "elements": 1,
+      "after": "<d e=\"'\"/></r>",
+      "at256": "ok",
+      "at257": "limit"
+    },
+    {
+      "name": "after a stray declaration",
+      "encoding": "utf-8",
+      "before": "<r><!x>",
+      "open": "<a",
+      "attribute": " z#=\"1\"",
+      "close": "/>",
+      "elements": 1,
+      "after": "</r>",
+      "at256": "ok",
+      "at257": "limit"
+    },
+    {
+      "name": "after a < with nothing behind it",
+      "encoding": "utf-8",
+      "before": "<r>< '",
+      "open": "<a",
+      "attribute": " z#=\"1\"",
+      "close": "/>",
+      "elements": 1,
+      "after": "'</r>",
+      "at256": "ok",
+      "at257": "limit"
+    },
+    {
+      "name": "ISO-8859-1",
+      "encoding": "latin-1",
+      "before": "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><r>\u00e9",
+      "open": "<a",
+      "attribute": " z#=\"1\"",
+      "close": "/>",
+      "elements": 1,
+      "after": "</r>",
+      "at256": "ok",
+      "at257": "limit"
+    },
+    {
+      "name": "UTF-16, little end first",
+      "encoding": "utf-16le",
+      "before": "<?xml version=\"1.0\" encoding=\"UTF-16\"?><r>",
+      "open": "<a",
+      "attribute": " z#=\"1\"",
+      "close": "/>",
+      "elements": 1,
+      "after": "</r>",
+      "at256": "ok",
+      "at257": "limit"
+    },
+    {
+      "name": "UTF-16, big end first",
+      "encoding": "utf-16be",
+      "before": "<?xml version=\"1.0\" encoding=\"UTF-16\"?><r>",
+      "open": "<a",
+      "attribute": " z#=\"1\"",
+      "close": "/>",
+      "elements": 1,
+      "after": "</r>",
+      "at256": "ok",
+      "at257": "limit"
+    },
+    {
+      "name": "UTF-16 with other letters",
+      "encoding": "utf-16le",
+      "before": "<r>\u6f22",
+      "open": "<a",
+      "attribute": " \u00e9#=\"\u3c3c\"",
+      "close": "/>",
+      "elements": 1,
+      "after": "</r>",
+      "at256": "ok",
+      "at257": "limit"
+    },
+    {
+      "name": "UTF-16, a CDATA section",
+      "encoding": "utf-16le",
+      "before": "<r><![CDATA[ ",
+      "open": "<a",
+      "attribute": " z#=\"1\"",
+      "close": "/>",
+      "elements": 1,
+      "after": " ]]></r>",
+      "at256": "ok",
+      "at257": "ok"
+    },
+    {
+      "name": "an encoding these files do not use",
+      "encoding": "utf-8",
+      "before": "<?xml version=\"1.0\" encoding=\"UTF-7\"?><r>",
+      "open": "<a",
+      "attribute": " z#=\"1\"",
+      "close": "/>",
+      "elements": 1,
+      "after": "</r>",
+      "at256": "encoding",
+      "at257": "encoding"
+    },
+    {
+      "name": "a declaration that is not one",
+      "encoding": "utf-8",
+      "before": "<?xml version=\"1.0\" encoding=\"UTF-8\" more=\"1\"?><r>",
+      "open": "<a",
+      "attribute": " z#=\"1\"",
+      "close": "/>",
+      "elements": 1,
+      "after": "</r>",
+      "at256": "encoding",
+      "at257": "encoding"
+    }
+  ],
+  "parts": {
+    "docx": [
+      "[Content_Types].xml",
+      "docProps/core.xml",
+      "word/document.xml",
+      "word/_rels/document.xml.rels",
+      "word/styles.xml",
+      "word/settings.xml",
+      "word/numbering.xml",
+      "word/footnotes.xml",
+      "word/comments.xml",
+      "word/header1.xml"
+    ],
+    "docxTemplate": [
+      "word/document.xml",
+      "word/_rels/document.xml.rels",
+      "word/styles.xml"
+    ],
+    "odt": [
+      "content.xml",
+      "styles.xml",
+      "meta.xml"
+    ],
+    "pptx": [
+      "[Content_Types].xml",
+      "docProps/core.xml",
+      "ppt/presentation.xml",
+      "ppt/_rels/presentation.xml.rels",
+      "ppt/theme/theme1.xml",
+      "ppt/slides/slide1.xml",
+      "ppt/slides/_rels/slide1.xml.rels",
+      "ppt/slideMasters/slideMaster1.xml",
+      "ppt/slideLayouts/slideLayout1.xml",
+      "ppt/notesSlides/notesSlide1.xml"
+    ]
+  }
+}

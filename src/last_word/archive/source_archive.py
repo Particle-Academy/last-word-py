@@ -16,6 +16,7 @@ import zlib
 from typing import Any
 
 from ..exceptions import ArchiveRefused
+from . import tag_limit
 
 DEFAULTS: dict[str, int] = {
     "maxArchiveBytes": 67108864,
@@ -23,17 +24,22 @@ DEFAULTS: dict[str, int] = {
     "maxPartBytes": 67108864,
     "maxExpandedBytes": 268435456,
     "maxCompressionRatio": 1000,
+    # On one XML element, namespace declarations included.
+    "maxAttributes": 256,
 }
 
 
 class SourceArchive:
     """@internal -- a verified archive: its original bytes, parts and raw records."""
 
-    def __init__(self, original: bytes, parts: dict[str, bytes], records: list[dict[str, Any]], comment: bytes) -> None:
+    def __init__(self, original: bytes, parts: dict[str, bytes], records: list[dict[str, Any]], comment: bytes,
+                 max_attributes: int) -> None:
         self._original = original
         self._parts = parts
         self._records = records
         self._comment = comment
+        self._max_attributes = max_attributes
+        self._checked: set[str] = set()
 
     @classmethod
     def open(cls, data: bytes, limits: dict[str, Any] | None = None) -> SourceArchive:
@@ -61,12 +67,22 @@ class SourceArchive:
             if len(payload) != record["size"] or zlib.crc32(payload) != record["crc"]:
                 raise ArchiveRefused("archive_corrupt")
             parts[record["name"]] = payload
-        return cls(data, parts, records, comment)
+        return cls(data, parts, records, comment, bounds["maxAttributes"])
 
     def names(self) -> list[str]:
         return list(self._parts)
 
     def read(self, name: str) -> bytes | None:
+        """A part to be parsed as XML, or None when there is none. Raises `ArchiveRefused`
+        when an element of it has more attributes than `maxAttributes`."""
+        part = self._parts.get(name)
+        if part is not None and name not in self._checked:
+            tag_limit.check(part, self._max_attributes)
+            self._checked.add(name)
+        return part
+
+    def raw(self, name: str) -> bytes | None:
+        """A part that nothing parses, such as a picture."""
         return self._parts.get(name)
 
     def to_bytes(self) -> bytes:

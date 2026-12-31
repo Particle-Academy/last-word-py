@@ -59,7 +59,7 @@ from typing import Any, Callable, Iterator
 from xml.etree import ElementTree as ET
 
 from ..archive import office_template, part_xml
-from ..archive.source_archive import SourceArchive
+from ..archive.source_archive import DEFAULTS, SourceArchive
 from ..helpers.chart import DEFAULT_ASPECT
 from ..helpers.php import finite_number, is_numeric, php_int, php_int_round, php_round, php_trim
 from ..exceptions import TrackedChangesRefused
@@ -567,7 +567,9 @@ class DocxReader:
         refuse_tracked_changes: bool = False,
         preserve_tracked_changes: bool = False,
         max_repeated_bytes: int = MAX_REPEATED,
+        max_attributes: int = DEFAULTS["maxAttributes"],
     ) -> None:
+        self._max_attributes = max_attributes
         self._max_repeated = max_repeated_bytes
         self._refuse_tracked_changes = refuse_tracked_changes
         self._preserve_tracked_changes = preserve_tracked_changes
@@ -1571,7 +1573,7 @@ class DocxReader:
         zip bomb, an unsafe member name or a lying header is refused with
         `ArchiveRefused` before anything is inflated past its declared size.
         """
-        archive = SourceArchive.open(data)
+        archive = SourceArchive.open(data, {"maxAttributes": self._max_attributes})
         self._source_kind = office_template.kind(archive)
 
         document_xml = archive.read("word/document.xml")
@@ -1620,7 +1622,7 @@ class DocxReader:
             if _CHART_PART_RE.match(name):
                 self._chart_parts[name[len("word/") :]] = archive.read(name)  # type: ignore[assignment]
             if name.startswith("word/media/"):
-                self._media[name[len("word/") :]] = archive.read(name)  # type: ignore[assignment]
+                self._media[name[len("word/") :]] = archive.raw(name)  # type: ignore[assignment]
             if _BAND_PART_RE.match(name):
                 self._band_parts[name[len("word/") :]] = archive.read(name)  # type: ignore[assignment]
 

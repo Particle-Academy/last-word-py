@@ -343,8 +343,10 @@ encrypted file, `xls`, `ppt`, `msg` or `cfb` for another compound file, `xlsx`,
 
 `.docx` and `.odt` archives are validated before anything is parsed, with the
 same limits as the PHP and Node engines: 64 MiB per part, 256 MiB expanded,
-16,384 members, 1000:1 expansion. Corrupt, duplicate, unsafe or unsupported
-members raise `ArchiveRefused` (a `RuntimeError`) with a constant `reason`.
+16,384 members, 1000:1 expansion, 256 attributes on one XML element. Corrupt,
+duplicate, unsafe or unsupported members raise `ArchiveRefused` (a `RuntimeError`)
+with a constant `reason`. The option `max_attributes` of `read()`, `to_bytes()`,
+`write()` and `convert_template()` raises the last of them.
 
 ## Writing onto a house template
 

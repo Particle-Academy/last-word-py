@@ -19,7 +19,7 @@ from typing import Any
 from xml.etree import ElementTree as ET
 
 from ..archive import part_xml
-from ..archive.source_archive import SourceArchive
+from ..archive.source_archive import DEFAULTS, SourceArchive
 from ..exceptions import ArchiveRefused, TemplateException
 from .template_section import KINDS, TemplateSection, checked
 
@@ -44,7 +44,9 @@ class DocxTemplate:
         self.section = section
 
     @classmethod
-    def open(cls, template: Any, parts: Any = None, first_page_only: Any = False) -> DocxTemplate | None:
+    def open(
+        cls, template: Any, parts: Any = None, first_page_only: Any = False, max_attributes: int = DEFAULTS["maxAttributes"]
+    ) -> DocxTemplate | None:
         """The template options as an opened template, or None when there is no template.
 
         None and an empty string or bytes are no template, so a blank form field gets the
@@ -59,10 +61,16 @@ class DocxTemplate:
             raise TemplateException("template_first_page_only must be true or false.")
         taken = _parts(["styles"] if parts is None else parts)
         try:
-            archive = SourceArchive.open(_bytes_of(template))
+            return cls._from(SourceArchive.open(_bytes_of(template), {"maxAttributes": max_attributes}), taken, first_page_only)
         except ArchiveRefused as error:
+            if error.limit is not None:
+                raise TemplateException(
+                    f"The template is over the limit {error.limit}: it is {error.max}, and this file needs at least {error.actual}."
+                ) from error
             raise TemplateException("The template is not a readable .dotx/.docx package within the archive limits.") from error
 
+    @classmethod
+    def _from(cls, archive: SourceArchive, taken: list[str], first_page_only: bool) -> DocxTemplate:
         kinds = [kind for kind in KINDS if f"{kind}s" in taken]
         section = TemplateSection.read(archive, kinds, "page" in taken, first_page_only) if kinds or "page" in taken else None
         if "styles" not in taken:

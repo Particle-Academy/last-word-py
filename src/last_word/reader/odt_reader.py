@@ -36,7 +36,7 @@ import re
 from typing import Any
 
 from ..archive import office_template
-from ..archive.source_archive import SourceArchive
+from ..archive.source_archive import DEFAULTS, SourceArchive
 from ..helpers.php import PHP_TRIM_CHARS, is_numeric, php_int
 from ..schema.schema import Schema
 from ..archive.part_xml import declares_doctype
@@ -61,7 +61,8 @@ _SKIPPED_INLINE = frozenset(
 
 
 class OdtReader:
-    def __init__(self) -> None:
+    def __init__(self, max_attributes: int = DEFAULTS["maxAttributes"]) -> None:
+        self._max_attributes = max_attributes
         self._automatic_styles: dict[str, Element] = {}
         self._list_styles: dict[str, Element] = {}
         self._repeated_cells = 0
@@ -97,7 +98,7 @@ class OdtReader:
     # ─── Archive ──────────────────────────────────────────────────────────
 
     def _parts(self, data: bytes) -> dict[str, str]:
-        archive = SourceArchive.open(data, {"maxPartBytes": _MAX_PART_BYTES})
+        archive = SourceArchive.open(data, {"maxPartBytes": _MAX_PART_BYTES, "maxAttributes": self._max_attributes})
         self._source_kind = office_template.kind(archive)
         parts: dict[str, str] = {}
         for name in _PARTS:

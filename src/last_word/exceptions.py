@@ -47,9 +47,23 @@ class ArchiveRefused(RuntimeError):
     damaged file always was here.
     """
 
-    def __init__(self, reason: str) -> None:
-        super().__init__("Source archive refused: " + reason)
+    def __init__(
+        self,
+        reason: str,
+        limit: str | None = None,
+        maximum: int | None = None,
+        actual: int | None = None,
+        detail: str | None = None,
+    ) -> None:
+        if detail is None and limit is not None and maximum is not None and actual is not None:
+            detail = f"{limit} is {maximum:,}; this file needs at least {actual:,}"
+        super().__init__("Source archive refused: " + reason + ("" if detail is None else f" ({detail})"))
         self.reason = reason
+        #: The limit it is over (``maxAttributes``), its value and what the file needs, so an
+        #: app can tell what to raise. None for a refusal that names no limit.
+        self.limit = limit
+        self.max = maximum
+        self.actual = actual
 
 
 class ImageRefused(ValueError):

@@ -22,7 +22,7 @@ from xml.etree import ElementTree as ET
 import pytest
 
 import last_word
-from last_word.exceptions import OfficeTemplateRefused
+from last_word.exceptions import ArchiveRefused, OfficeTemplateRefused
 
 MARKER = "LWBASE"
 ENTITY = "LWINT"
@@ -203,7 +203,7 @@ def test_refuses_the_package_when_its_declaration_carries_a_doctype(encoding: st
 def test_refuses_an_encoding_it_cannot_read_which_would_otherwise_declare_nothing() -> None:
     parts = declaring_macros()
     parts["[Content_Types].xml"] = declare(parts["[Content_Types].xml"].decode("utf-8"), "UTF-7").encode("utf-8")
-    with pytest.raises(OfficeTemplateRefused):
+    with pytest.raises(ArchiveRefused):
         last_word.read(rezip(parts))
 
 

@@ -107,6 +107,6 @@ def _bordered(border: str, n: int) -> bytes:
 )
 def test_a_docx_is_read_in_the_time_its_length_takes_whatever_its_styles_are(make: Any) -> None:
     data = make()
-    doc = within(last_word.read, data)
+    doc = within(lambda: last_word.read(data, max_attributes=5000))
     assert doc["blocks"]
     assert last_word.validate(doc) == []
