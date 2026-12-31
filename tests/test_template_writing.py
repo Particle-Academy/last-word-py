@@ -386,10 +386,22 @@ def test_the_media_of_a_letterhead_is_limited(monkeypatch: pytest.MonkeyPatch):
             write(*sizes)
 
 
+def _many_styles_template() -> bytes:
+    return letterhead(**{"word/styles.xml": f'<w:styles xmlns:w="{W}">' + '<w:style w:styleId="a"/>' * 100000 + "</w:styles>"})
+
+
+def test_the_style_performance_fixture_is_refused_at_the_default_budget():
+    with pytest.raises(last_word.TemplateException) as caught:
+        last_word.to_bytes({"blocks": []}, template=_many_styles_template(), template_parts=ALL)
+    cause = caught.value.__cause__
+    assert isinstance(cause, last_word.ArchiveRefused)
+    assert (cause.reason, cause.limit, cause.max, cause.actual) == ("archive_limit", "maxStyles", 100000, 100001)
+
+
 def test_hostile_instructions_and_styles_cost_linear_time():
-    def seconds(raw: bytes) -> float:
+    def seconds(raw: bytes, **limits: int) -> float:
         started = time.perf_counter()
-        last_word.to_bytes({"blocks": []}, template=raw, template_parts=ALL)
+        last_word.to_bytes({"blocks": []}, template=raw, template_parts=ALL, **limits)
         return time.perf_counter() - started
 
     marks = lambda n: '<w:p><w:r><w:fldChar w:fldCharType="begin"/>' + '<w:instrText>abcdefgh </w:instrText><w:fldChar w:fldCharType="separate"/>' * n + "</w:r></w:p>"  # noqa: E731
@@ -397,6 +409,8 @@ def test_hostile_instructions_and_styles_cost_linear_time():
     for raw in (
         header_with(marks(20000)),
         header_with(f'<w:p><w:r><w:fldChar w:fldCharType="begin"/>{deep}</w:r></w:p>'),
-        letterhead(**{"word/styles.xml": f'<w:styles xmlns:w="{W}">' + '<w:style w:styleId="a"/>' * 100000 + "</w:styles>"}),
     ):
         assert seconds(raw) < 10
+    # The root plus 100,000 definitions exceed the default. Keep the same
+    # hostile workload and original time assertion through a trusted override.
+    assert seconds(_many_styles_template(), max_styles=200000) < 10
