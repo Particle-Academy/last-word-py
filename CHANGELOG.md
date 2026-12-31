@@ -11,11 +11,11 @@ minor.
 
 ## [Unreleased]
 
-### Security
+### Changed
 
-- The shared guide clarifies input handling at the host boundary. Continue
-  passing bytes for uploaded contents; this package's typed readers keep their
-  existing behavior, with no new source option or runtime change.
+- Docs: how to read contents that somebody sent. `read()` and `convert_template()` take `bytes` as contents and a
+  string as a file name, and never guess between them.
+  **Consumer action:** none, as long as an upload reaches them as `bytes`.
 
 ## [0.15.0] - 2026-12-30
 

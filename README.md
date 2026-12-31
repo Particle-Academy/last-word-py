@@ -1,11 +1,5 @@
 # last-word
 
-## User-supplied contents
-
-Pass bytes for document contents, not a string pathname. The typed byte readers
-already keep those inputs separate; their behavior is unchanged. The shared
-guide also documents the PHP host's explicit source selection.
-
 [![Fancified](art/fancified.svg)](https://particle.academy)
 
 Zero-dependency `.docx` writer + reader for agentic word-processing documents —
@@ -49,6 +43,12 @@ markdown = last_word.to_markdown(imported)
 > with install commands and docs, alongside the rest of the kit. How an agent
 > installs and uses this package is in [AGENTS.md](https://github.com/Particle-Academy/last-word-py/blob/main/AGENTS.md).
 <!-- fancy-agents-note:end -->
+
+## User-supplied contents
+
+Pass bytes for document contents, not a string pathname. The typed byte readers
+already keep those inputs separate; their behavior is unchanged. The shared
+guide also documents the PHP host's explicit source selection.
 
 ## The document model
 

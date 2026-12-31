@@ -1,14 +1,14 @@
 # Using fancy-last-word — guide for agents
 
+How an agent installs and uses this package in a consumer app. What the package
+is, is in [README.md](./README.md). Notes for working ON this repo's code are in
+[CONTRIBUTING.md](./CONTRIBUTING.md).
+
 ## User-supplied contents
 
 Pass bytes for document contents, not a string pathname. The typed byte readers
 already keep those inputs separate; their behavior is unchanged. The shared
 guide also documents the PHP host's explicit source selection.
-
-How an agent installs and uses this package in a consumer app. What the package
-is, is in [README.md](./README.md). Notes for working ON this repo's code are in
-[CONTRIBUTING.md](./CONTRIBUTING.md).
 
 ## Install
 
