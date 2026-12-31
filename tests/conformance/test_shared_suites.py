@@ -80,7 +80,7 @@ import fancy_conformance as loader
 #
 # CI checks out `ref: v<this>` from .github/workflows/ci.yml. Move the two
 # together; test_ci_checks_out_the_fixture_tag_this_suite_pins fails otherwise.
-PINNED_SUITE_VERSION = "0.72.0"
+PINNED_SUITE_VERSION = "0.76.0"
 
 
 def test_the_pinned_fixture_version_is_the_one_on_disk(capsys: pytest.CaptureFixture[str]) -> None:
@@ -248,9 +248,7 @@ def test_the_loader_enforces_the_repositorys_own_invariants(tmp_path) -> None:
 # doc-model/shared rows this port is KNOWN to fail, with why. A ratchet both
 # ways: a new failure fails, and a row listed here that starts passing fails
 # too, so the list cannot rot into a permanent excuse.
-DOC_MODEL_KNOWN_GAPS: dict[str, str] = {
-    "0001-document": "last-word has `styles`, which the suite lists from the release that ships it",
-}
+DOC_MODEL_KNOWN_GAPS: dict[str, str] = {}
 
 
 def _lw_schema_def(schema: dict, name: str) -> dict:
