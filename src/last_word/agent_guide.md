@@ -8,6 +8,15 @@
   the Fancy document lab -- every rule here moved a measured score.
 -->
 
+## Source selection belongs to the host
+
+For PHP's `read`, `fromBytes`, template conversion/styling and exchange, the app must pin `{"source":"bytes"}`
+when it passes user-supplied contents. A trusted local file may use
+`{"source":"path"}`; a missing explicit path is an error. Omission keeps legacy
+local guessing, but never selects a `scheme://` URL as a path. An upload or the
+model must never choose this setting. APIs that distinguish bytes from a path
+by their input type already avoid this guessing: pass bytes for contents.
+
 ## How to use this guide
 
 It is written for an agent and works with any agent loop. Give it to the model
