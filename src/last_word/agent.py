@@ -161,11 +161,14 @@ def _writable(doc: dict[str, Any], images: Images, image_limits: ImageLimits) ->
     return doc
 
 
-def _xml_limits(max_attributes: int, max_namespace_lookups: int) -> dict[str, int]:
-    for name, value in (("max_attributes", max_attributes), ("max_namespace_lookups", max_namespace_lookups)):
+def _xml_limits(max_attributes: int, max_namespace_lookups: int, max_structure_elements: int, max_styles: int, max_total_attributes: int, max_model_elements: int) -> dict[str, int]:
+    values = {"max_attributes": max_attributes, "max_namespace_lookups": max_namespace_lookups,
+              "max_structure_elements": max_structure_elements, "max_styles": max_styles, "max_total_attributes": max_total_attributes, "max_model_elements": max_model_elements}
+    for name, value in values.items():
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             raise ValueError(f"The option {name} must be an integer of 1 or more.")
-    return {"maxAttributes": max_attributes, "maxNamespaceLookups": max_namespace_lookups}
+    return {"maxAttributes": max_attributes, "maxNamespaceLookups": max_namespace_lookups,
+            "maxStructureElements": max_structure_elements, "maxStyles": max_styles, "maxTotalAttributes": max_total_attributes, "maxModelElements": max_model_elements}
 
 
 def to_bytes(
@@ -178,6 +181,10 @@ def to_bytes(
     image_limits: ImageLimits = None,
     max_attributes: int = MAX_ATTRIBUTES,
     max_namespace_lookups: int = MAX_NAMESPACE_LOOKUPS,
+    max_structure_elements: int = 2_000_000,
+    max_styles: int = 100_000,
+    max_total_attributes: int = 2_500_000,
+    max_model_elements: int = 400_000,
 ) -> bytes:
     """Return the DOCX bytes for a document.
 
@@ -202,7 +209,7 @@ def to_bytes(
     `ImageRefused`.
     """
     doc = _writable(doc, images, image_limits)
-    return DocxWriter(DocxTemplate.open(template, template_parts, template_first_page_only, _xml_limits(max_attributes, max_namespace_lookups))).to_bytes(doc)
+    return DocxWriter(DocxTemplate.open(template, template_parts, template_first_page_only, _xml_limits(max_attributes, max_namespace_lookups, max_structure_elements, max_styles, max_total_attributes, max_model_elements))).to_bytes(doc)
 
 
 def write(
@@ -216,6 +223,10 @@ def write(
     image_limits: ImageLimits = None,
     max_attributes: int = MAX_ATTRIBUTES,
     max_namespace_lookups: int = MAX_NAMESPACE_LOOKUPS,
+    max_structure_elements: int = 2_000_000,
+    max_styles: int = 100_000,
+    max_total_attributes: int = 2_500_000,
+    max_model_elements: int = 400_000,
 ) -> dict[str, Any]:
     """Write a document to disk as a DOCX file.
 
@@ -226,7 +237,7 @@ def write(
     Raises `SchemaException` on validation errors. The options are `to_bytes()`'s.
     """
     doc = _writable(doc, images, image_limits)
-    return DocxWriter(DocxTemplate.open(template, template_parts, template_first_page_only, _xml_limits(max_attributes, max_namespace_lookups))).write(doc, path)
+    return DocxWriter(DocxTemplate.open(template, template_parts, template_first_page_only, _xml_limits(max_attributes, max_namespace_lookups, max_structure_elements, max_styles, max_total_attributes, max_model_elements))).write(doc, path)
 
 
 def read(
@@ -237,6 +248,10 @@ def read(
     max_repeated_bytes: int = MAX_REPEATED,
     max_attributes: int = MAX_ATTRIBUTES,
     max_namespace_lookups: int = MAX_NAMESPACE_LOOKUPS,
+    max_structure_elements: int = 2_000_000,
+    max_styles: int = 100_000,
+    max_total_attributes: int = 2_500_000,
+    max_model_elements: int = 400_000,
 ) -> dict[str, Any]:
     """Parse a document back into the Doc model.
 
@@ -281,7 +296,7 @@ def read(
         )
     if isinstance(max_repeated_bytes, bool) or not isinstance(max_repeated_bytes, int) or max_repeated_bytes < 1:
         raise ValueError("The read option max_repeated_bytes must be an integer of 1 or more.")
-    limits = _xml_limits(max_attributes, max_namespace_lookups)
+    limits = _xml_limits(max_attributes, max_namespace_lookups, max_structure_elements, max_styles, max_total_attributes, max_model_elements)
     if isinstance(bytes_or_path, (bytes, bytearray)):
         data = bytes(bytes_or_path)
     elif isinstance(bytes_or_path, (str, os.PathLike)):
@@ -398,6 +413,10 @@ def _bounded_bytes(bytes_or_path: bytes | bytearray | str | os.PathLike[str]) ->
 def convert_template(
     bytes_or_path: bytes | bytearray | str | os.PathLike[str], to: str | None = None, *,
     max_attributes: int = MAX_ATTRIBUTES, max_namespace_lookups: int = MAX_NAMESPACE_LOOKUPS,
+    max_structure_elements: int = 2_000_000,
+    max_styles: int = 100_000,
+    max_total_attributes: int = 2_500_000,
+    max_model_elements: int = 400_000,
 ) -> bytes:
     """Turn a Word `.dotx` / LibreOffice `.ott` template into its `.docx` / `.odt`
     twin, or back. `to` is `"document"`, `"template"`, or None to flip.
@@ -422,7 +441,7 @@ def convert_template(
             "convert_template() converts Word (.dotx/.docx) and OpenDocument text (.ott/.odt) packages"
             + ("; these bytes are neither." if detected == _format.UNKNOWN else f"; this is a .{detected} file."),
         )
-    return office_template.convert(data, to, _xml_limits(max_attributes, max_namespace_lookups))
+    return office_template.convert(data, to, _xml_limits(max_attributes, max_namespace_lookups, max_structure_elements, max_styles, max_total_attributes, max_model_elements))
 
 
 def from_bytes(
@@ -433,6 +452,10 @@ def from_bytes(
     max_repeated_bytes: int = MAX_REPEATED,
     max_attributes: int = MAX_ATTRIBUTES,
     max_namespace_lookups: int = MAX_NAMESPACE_LOOKUPS,
+    max_structure_elements: int = 2_000_000,
+    max_styles: int = 100_000,
+    max_total_attributes: int = 2_500_000,
+    max_model_elements: int = 400_000,
 ) -> dict[str, Any]:
     """Alias of `read()` for symmetry with `to_bytes()`."""
     return read(
@@ -442,6 +465,10 @@ def from_bytes(
         max_repeated_bytes=max_repeated_bytes,
         max_attributes=max_attributes,
         max_namespace_lookups=max_namespace_lookups,
+        max_structure_elements=max_structure_elements,
+        max_styles=max_styles,
+        max_total_attributes=max_total_attributes,
+        max_model_elements=max_model_elements,
     )
 
 

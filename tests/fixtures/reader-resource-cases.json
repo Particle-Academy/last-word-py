@@ -1,0 +1,262 @@
+[
+  {
+    "name": "structure across parts",
+    "parts": {
+      "one.xml": "<r><p/></r>",
+      "two.xml": "<r><p/></r>"
+    },
+    "limits": {
+      "maxStructureElements": 3
+    },
+    "expected": [
+      "archive_limit",
+      "maxStructureElements",
+      3,
+      4
+    ]
+  },
+  {
+    "name": "style file",
+    "parts": {
+      "word/styles.xml": "<styles><style/><style/></styles>"
+    },
+    "limits": {
+      "maxStyles": 2
+    },
+    "expected": [
+      "archive_limit",
+      "maxStyles",
+      2,
+      3
+    ]
+  },
+  {
+    "name": "numbering metadata",
+    "parts": {
+      "word/numbering.xml": "<numbering><n/><n/></numbering>"
+    },
+    "limits": {
+      "maxStyles": 2
+    },
+    "expected": [
+      "archive_limit",
+      "maxStyles",
+      2,
+      3
+    ]
+  },
+  {
+    "name": "theme metadata",
+    "parts": {
+      "word/theme/theme1.xml": "<theme><color/><color/></theme>"
+    },
+    "limits": {
+      "maxStyles": 2
+    },
+    "expected": [
+      "archive_limit",
+      "maxStyles",
+      2,
+      3
+    ]
+  },
+  {
+    "name": "automatic styles in content",
+    "parts": {
+      "content.xml": "<r><automatic-styles><s/></automatic-styles><p/></r>"
+    },
+    "limits": {
+      "maxStyles": 2,
+      "maxStructureElements": 2
+    },
+    "expected": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  {
+    "name": "quoted equals are one attribute",
+    "parts": {
+      "part.xml": "<r a=\"one=two=three\"><p b=\"value\"/></r>"
+    },
+    "limits": {
+      "maxTotalAttributes": 2
+    },
+    "expected": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  {
+    "name": "text markup is not structure",
+    "parts": {
+      "part.xml": "<r><!-- <fake/> --><![CDATA[<fake/>]]><?note <fake/>?></r>"
+    },
+    "limits": {
+      "maxStructureElements": 1
+    },
+    "expected": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  {
+    "name": "malformed quote cannot hide elements",
+    "parts": {
+      "part.xml": "<r a=\"open <p/><p/><p/></r>"
+    },
+    "limits": {
+      "maxStructureElements": 3
+    },
+    "expected": [
+      "archive_limit",
+      "maxStructureElements",
+      3,
+      4
+    ]
+  },
+  {
+    "name": "custom theme metadata",
+    "parts": {
+      "word/theme/custom.xml": "<theme><color/><color/></theme>"
+    },
+    "limits": {
+      "maxStyles": 2
+    },
+    "expected": [
+      "archive_limit",
+      "maxStyles",
+      2,
+      3
+    ]
+  },
+  {
+    "name": "model elements across parts",
+    "parts": {
+      "first.xml": "<root><p><r/></p></root>",
+      "second.xml": "<root><tc><p/></tc></root>"
+    },
+    "limits": {
+      "maxModelElements": 3
+    },
+    "expected": [
+      "archive_limit",
+      "maxModelElements",
+      3,
+      4
+    ]
+  },
+  {
+    "name": "ODF model equivalents",
+    "parts": {
+      "content.xml": "<root><p><span/><h/></p><table-cell/></root>"
+    },
+    "limits": {
+      "maxModelElements": 3
+    },
+    "expected": [
+      "archive_limit",
+      "maxModelElements",
+      3,
+      4
+    ]
+  },
+  {
+    "name": "style metadata is not returned model",
+    "parts": {
+      "word/styles.xml": "<styles><p><r/><tc/></p></styles>"
+    },
+    "limits": {
+      "maxModelElements": 1,
+      "maxStyles": 4
+    },
+    "expected": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  {
+    "name": "model budget follows local names",
+    "parts": {
+      "part.xml": "<root xmlns:x=\"urn:example\"><x:p><x:r/></x:p></root>"
+    },
+    "limits": {
+      "maxModelElements": 1
+    },
+    "expected": [
+      "archive_limit",
+      "maxModelElements",
+      1,
+      2
+    ]
+  },
+  {
+    "name": "opaque short encoding counts conservatively",
+    "parts": {
+      "part.xml": "\u0000<root><p/><r/></root>"
+    },
+    "limits": {
+      "maxModelElements": 1
+    },
+    "expected": [
+      "archive_limit",
+      "maxModelElements",
+      1,
+      2
+    ]
+  },
+  {
+    "name": "attribute batch reports first excess",
+    "parts": {
+      "part.xml": "<root a=\"one\"><p b=\"two\" c=\"three\" d=\"four\"/></root>"
+    },
+    "limits": {
+      "maxTotalAttributes": 2
+    },
+    "expected": [
+      "archive_limit",
+      "maxTotalAttributes",
+      2,
+      3
+    ]
+  },
+  {
+    "name": "malformed style close cannot escape budget",
+    "parts": {
+      "content.xml": "<root><automatic-styles><s/></wrong><s/><s/></root>"
+    },
+    "limits": {
+      "maxStyles": 2
+    },
+    "expected": [
+      "archive_limit",
+      "maxStyles",
+      2,
+      3
+    ]
+  },
+  {
+    "name": "relationship markup is not ODF model",
+    "parts": {
+      "word/_rels/document.xml.rels": "<root><a/><a/><a/></root>"
+    },
+    "limits": {
+      "maxModelElements": 1,
+      "maxStructureElements": 4
+    },
+    "expected": [
+      null,
+      null,
+      null,
+      null
+    ]
+  }
+]

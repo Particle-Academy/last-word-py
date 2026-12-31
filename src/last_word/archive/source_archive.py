@@ -17,6 +17,7 @@ from typing import Any
 
 from ..exceptions import ArchiveRefused
 from . import tag_limit
+from .xml_budget import XmlBudget
 
 DEFAULTS: dict[str, int] = {
     "maxArchiveBytes": 67108864,
@@ -28,6 +29,10 @@ DEFAULTS: dict[str, int] = {
     "maxAttributes": 256,
     # The namespace declarations in scope, added up over the elements and attributes of a file.
     "maxNamespaceLookups": 250_000_000,
+    "maxStructureElements": 2_000_000,
+    "maxStyles": 100_000,
+    "maxTotalAttributes": 2_500_000,
+    "maxModelElements": 400_000,
 }
 
 
@@ -43,6 +48,7 @@ class SourceArchive:
         self._limits = limits
         self._lookups = 0  # namespace lookups, of the parts checked
         self._checked: set[str] = set()
+        self._budget = XmlBudget(limits)
 
     @classmethod
     def open(cls, data: bytes, limits: dict[str, Any] | None = None) -> SourceArchive:
@@ -81,6 +87,7 @@ class SourceArchive:
         part = self._parts.get(name)
         if part is not None and name not in self._checked:
             self._lookups = tag_limit.check(part, self._limits["maxAttributes"], self._limits["maxNamespaceLookups"], self._lookups)
+            self._budget.check(part,name)
             self._checked.add(name)
         return part
 

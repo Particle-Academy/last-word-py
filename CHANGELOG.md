@@ -11,6 +11,19 @@ minor.
 
 ## [Unreleased]
 
+### Security
+
+- Unusually large documents may now be refused with the existing
+  `ArchiveRefused` limit error. Readers count model-bearing elements,
+  structure, style metadata and attributes before constructing XML trees.
+  Defaults across unique parts read are 400,000 model-bearing elements,
+  2,000,000 structure elements, 100,000 style elements and 2,500,000
+  attributes. These are independent of the existing archive byte limits.
+  **Consumer action:** upgrade when accepting documents from other people.
+  Lower all four configurable limits on smaller servers; raise the named
+  limit only for trusted documents after measuring them. See the README
+  for what each limit counts and the measured memory requirements.
+
 ### Changed
 
 - Docs: how to read contents that somebody sent. `read()` and `convert_template()` take `bytes` as contents and a

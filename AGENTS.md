@@ -4,6 +4,42 @@ How an agent installs and uses this package in a consumer app. What the package
 is, is in [README.md](./README.md). Notes for working ON this repo's code are in
 [CONTRIBUTING.md](./CONTRIBUTING.md).
 
+## XML and model budgets
+
+Before constructing an XML tree, reads and template operations count the unique
+parts they read. All four limits are configurable positive integers:
+
+| Option | Default | What counts |
+| --- | ---: | --- |
+| `max_model_elements` | 400,000 | Model-bearing paragraphs, runs and cells outside style metadata (`p`, `r`, `tc`; also `h`, `span`, `table-cell`, `a` in ODT `content.xml`). This is an input count, not an exact returned-object count. |
+| `max_structure_elements` | 2,000,000 | All XML elements outside style metadata, including the model-bearing elements above. |
+| `max_styles` | 100,000 | All elements in styles, numbering, font tables and themes, and in inline styles/automatic-styles scopes; not just style definitions. |
+| `max_total_attributes` | 2,500,000 | All attributes, including namespace declarations, in every part read. |
+
+These budgets overlap: a paragraph counts toward both the model-bearing and
+structure budgets. Cached parts count once; each archive starts new counts.
+Malformed markup is counted conservatively. The existing archive byte, per-tag,
+namespace, depth and repeated-output limits remain separate.
+
+Exceeding one raises `ArchiveRefused` with reason `archive_limit`; `limit`,
+`max` and `actual` identify the budget (the limit names are camelCase in all
+runtimes). Pass keyword arguments to `read()`, `from_bytes()`, `to_bytes()`,
+`write()` or `convert_template()`.
+
+Lower **all four options** above for a server with less memory. Read large
+documents in a background job with an app-owned time and memory limit. Raise a
+named limit only for a document you trust and after measuring it. These counts
+are not a universal memory or time guarantee: strings, images, runtime and
+model shape still matter.
+
+A fresh 3.13.15 (tags/v3.13.15:4061bc4, Aug  5 2026, 13:05:39) [MSC v.1944 64 bit (AMD64)] process on Windows reading a 6,200,374-byte
+DOCX near all four defaults measured **851,505,152 bytes private peak** and
+**855,605,248 bytes working-set peak** (decimal GB: 0.852 /
+0.856), in 37.208 seconds. This is one
+stress measurement, not a bound for every accepted file. A large document
+can still need substantially more RAM than its compressed size.
+
+
 ## User-supplied contents
 
 Pass bytes for document contents, not a string pathname. The typed byte readers
