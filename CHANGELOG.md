@@ -11,6 +11,8 @@ minor.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-30
+
 ### Added
 
 - **Sizes and spacing are settings of the document.** A new optional `styles` object sets the size, the
@@ -22,23 +24,6 @@ minor.
   **Consumer action:** none.
 - `last_word.styles(doc)` gives every size and space a document is written with, in the shape of `styles`, and
   `last_word.styles()` the defaults, for a settings form.
-
-### Security
-
-- **BREAKING: a file with more than 256 attributes on one XML element is refused** with `ArchiveRefused`:
-  `reason` is `archive_limit`, and the new `limit`, `max` and `actual`, and the message, name the limit
-  `maxAttributes`, its value and what the file needs. This package reads such a file quickly, but not every
-  reader does, and the PHP, Node and Python packages give one file one answer. A part in an encoding that
-  these files do not use (UTF-7 or EBCDIC, say) is refused too, with the reason `archive_unsupported`. Files
-  from Office, LibreOffice and this package are far below the limit and read as before.
-  **Consumer action:** none. If a file you trust is refused, raise the limit:
-  `read(data, max_attributes=1000)`. `from_bytes()`, `to_bytes()` and `write()` (for a template) and
-  `convert_template()` take it too. A template over it raises `TemplateException`, as for the other limits.
-- **BREAKING: a file with more than 250 million namespace lookups is refused** the same way, with the limit
-  `maxNamespaceLookups`: the declarations in scope, added up over the elements and attributes of the file.
-  Files from Office, LibreOffice and this package are far below it.
-  **Consumer action:** none. If a file you trust is refused, raise the limit:
-  `read(data, max_namespace_lookups=1_000_000_000)`, wherever `max_attributes` goes.
 
 ### Changed
 
@@ -72,6 +57,23 @@ minor.
 - **BREAKING: `bold`, `italic` and `underline` set to `False` are written**, so they win over the style of a heading,
   a quote or a link, and over the bold of a header row; so is `keepNext: False` on a heading. They used to
   do nothing. **Consumer action:** leave the key out where you do not mean it.
+
+### Security
+
+- **BREAKING: a file with more than 256 attributes on one XML element is refused** with `ArchiveRefused`:
+  `reason` is `archive_limit`, and the new `limit`, `max` and `actual`, and the message, name the limit
+  `maxAttributes`, its value and what the file needs. This package reads such a file quickly, but not every
+  reader does, and the PHP, Node and Python packages give one file one answer. A part in an encoding that
+  these files do not use (UTF-7 or EBCDIC, say) is refused too, with the reason `archive_unsupported`. Files
+  from Office, LibreOffice and this package are far below the limit and read as before.
+  **Consumer action:** none. If a file you trust is refused, raise the limit:
+  `read(data, max_attributes=1000)`. `from_bytes()`, `to_bytes()` and `write()` (for a template) and
+  `convert_template()` take it too. A template over it raises `TemplateException`, as for the other limits.
+- **BREAKING: a file with more than 250 million namespace lookups is refused** the same way, with the limit
+  `maxNamespaceLookups`: the declarations in scope, added up over the elements and attributes of the file.
+  Files from Office, LibreOffice and this package are far below it.
+  **Consumer action:** none. If a file you trust is refused, raise the limit:
+  `read(data, max_namespace_lookups=1_000_000_000)`, wherever `max_attributes` goes.
 
 ## [0.14.2] - 2026-12-30
 
