@@ -11,6 +11,8 @@ minor.
 
 ## [Unreleased]
 
+## [0.16.1] - 2027-01-01
+
 ### Security
 
 - A small crafted document could consume far more memory or time than
