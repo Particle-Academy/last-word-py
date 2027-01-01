@@ -1156,7 +1156,7 @@ def test_nothing_shown_again_is_read_again_readable_or_not(monkeypatch: pytest.M
         real = getattr(holder, name)
         monkeypatch.setattr(holder, name, lambda *args: calls.append(what(*args)) or real(*args))
 
-    counted(chart_reader, "read", lambda raw: "chart")
+    counted(chart_reader, "read", lambda raw, *_: "chart")
     counted(docx_reader.DocxReader, "_read_footnote", lambda self, note: f"note {note}")
     counted(docx_reader.DocxReader, "_parse_band_part", lambda self, name, key: name)
 
