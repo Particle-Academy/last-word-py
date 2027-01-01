@@ -62,7 +62,8 @@ def hyperlink(instruction: str) -> str | None:
 
 
 class DocReader:
-    def __init__(self) -> None:
+    def __init__(self, max_repeated_bytes: int = 20_000_000) -> None:
+        self._max_repeated_bytes = max_repeated_bytes
         self._blocks: list[dict[str, Any]] = []
         self._runs: list[dict[str, Any]] = []
         self._list_entries: list[dict[str, Any]] = []
@@ -77,7 +78,7 @@ class DocReader:
         if not file.has_stream("WordDocument"):
             raise _not_word(file)
 
-        self._word = word = WordBinary(file)
+        self._word = word = WordBinary(file, self._max_repeated_bytes)
         for char, fc in word.characters():
             self._consume(word, char, fc)
         # A document whose last paragraph lacks a mark still has that paragraph.
@@ -88,11 +89,17 @@ class DocReader:
 
         return {"blocks": self._blocks}
 
+    def _record(self, into: list[dict[str, Any]], record: dict[str, Any]) -> None:
+        shell = {key: "" if key == "text" else [] if isinstance(value, list) and key != "flags" else value for key, value in record.items()}
+        assert self._word is not None
+        self._word.copy_record(shell)
+        into.append(record)
+
     def _consume(self, word: WordBinary, char: str, fc: int) -> None:
         if char == "\x13":  # field begin
             # A field without a target of its own shows the one of the field around it.
             around = self._fields[-1]["link"] if self._fields else None
-            self._fields.append({"instruction": [], "inResult": False, "link": around})
+            self._record(self._fields, {"instruction": [], "inResult": False, "link": around})
             return
         if char == "\x14":  # field separator: instruction done, result follows
             if self._fields and not self._fields[-1]["inResult"]:
@@ -117,7 +124,7 @@ class DocReader:
             self._end_paragraph(word.paragraph_at(fc), None)
             self._flush_lists()
             self._flush_table()
-            self._blocks.append({"type": "pageBreak"})
+            self._record(self._blocks, {"type": "pageBreak"})
         elif char == "\x0b":  # line break inside a paragraph
             self._append("\n", word, fc)
         elif char == "\x1e":  # non-breaking hyphen
@@ -133,7 +140,7 @@ class DocReader:
         if self._runs and list(self._runs[-1]["flags"].items()) == list(flags.items()) and self._runs[-1]["link"] == link:
             self._runs[-1]["text"].append(text)
             return
-        self._runs.append({"text": [text], "flags": flags, "link": link})
+        self._record(self._runs, {"text": [text], "flags": flags, "link": link})
 
     def _end_paragraph(self, props: dict[str, Any], mark: str | None) -> None:
         runs = merge_runs(
@@ -150,15 +157,15 @@ class DocReader:
             if mark == "cell" and props["rowEnd"]:
                 row: dict[str, Any] = {"header": True} if props["header"] else {}
                 row["cells"] = self._row_cells
-                self._table_rows.append(row)
+                self._record(self._table_rows, row)
                 self._row_cells = []
                 self._cell_blocks = []
                 return
 
             if text:
-                self._cell_blocks.append({"type": "paragraph", "runs": runs})
+                self._record(self._cell_blocks, {"type": "paragraph", "runs": runs})
             if mark == "cell":
-                self._row_cells.append({"blocks": self._cell_blocks})
+                self._record(self._row_cells, {"blocks": self._cell_blocks})
                 self._cell_blocks = []
             return
 
@@ -171,28 +178,29 @@ class DocReader:
         if props["ilfo"] > 0 and props["ilfo"] != _ILFO_NOT_A_LIST:
             # Orderedness is the list's, read at its top level, as DocxReader
             # reads a numbering definition.
-            self._list_entries.append({"ilvl": props["ilvl"], "ordered": word.list_is_ordered(props["ilfo"], 0), "runs": runs})
+            self._record(self._list_entries, {"ilvl": props["ilvl"], "ordered": word.list_is_ordered(props["ilfo"], 0), "runs": runs})
             return
 
         self._flush_lists()
         level = word.heading_level(props["istd"])
         if level is not None:
-            self._blocks.append({"type": "heading", "level": min(6, level), "runs": runs})
+            self._record(self._blocks, {"type": "heading", "level": min(6, level), "runs": runs})
         else:
-            self._blocks.append({"type": "paragraph", "runs": runs})
+            self._record(self._blocks, {"type": "paragraph", "runs": runs})
 
     def _flush_lists(self) -> None:
         if self._list_entries:
-            self._blocks.extend(lists(self._list_entries))
+            for entry in lists(self._list_entries):
+                self._record(self._blocks, entry)
             self._list_entries = []
 
     def _flush_table(self) -> None:
         if self._table_rows is None:
             return
         if self._row_cells:
-            self._table_rows.append({"cells": self._row_cells})
+            self._record(self._table_rows, {"cells": self._row_cells})
         if self._table_rows:
-            self._blocks.append({"type": "table", "rows": self._table_rows})
+            self._record(self._blocks, {"type": "table", "rows": self._table_rows})
         self._table_rows = None
         self._row_cells = []
         self._cell_blocks = []

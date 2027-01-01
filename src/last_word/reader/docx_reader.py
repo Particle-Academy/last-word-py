@@ -1704,6 +1704,12 @@ class DocxReader:
             return []
         return blocks
 
+    def _take_repeated_bytes(self, size: int) -> bool:
+        if size > self._max_repeated - self._repeated:
+            return False
+        self._repeated += size
+        return True
+
     def _repeats(self, what: tuple[str, str], copy: Any) -> bool:
         """Whether this may be shown once more: it is counted when it may, by the size of its
         copy in the model. PHP `repeats()`."""
@@ -3358,7 +3364,7 @@ class DocxReader:
             return None
         again = target in self._charts
         if not again:
-            self._charts[target] = chart_reader.read(raw)
+            self._charts[target] = chart_reader.read(raw, self._take_repeated_bytes)
         read = self._charts[target]
         if read is None:
             return None

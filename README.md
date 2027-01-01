@@ -72,6 +72,23 @@ Exceeding one raises `ArchiveRefused` with reason `archive_limit`; `limit`,
 runtimes). Pass keyword arguments to `read()`, `from_bytes()`, `to_bytes()`,
 `write()` or `convert_template()`.
 
+### Repeated content
+
+The existing repeated-byte budget defaults to 20,000,000 bytes across one read
+(`maxRepeatedBytes` in PHP/Node, `max_repeated_bytes` in Python). Stored first
+uses are free; only additional uses count. For DOCX, repeated model content is
+counted as compact JSON without image data, and derived chart text beyond that
+series' stored text shares the budget. Content past it is left out and counted
+in `unrepresented`, as before.
+
+For ODT, extra row/cell copies count as compact JSON and additional explicit
+spaces count as UTF-8 bytes. For legacy DOC, repeated readable source bytes and
+the shells of additional records share the budget. Exceeding it refuses the
+file with `ArchiveRefused`, reason `archive_limit`, limit `maxRepeatedBytes`.
+Existing cell, per-repeat and depth bounds still apply. Metadata caches and
+budgets reset for each read. This bounds repeated work rather than promising a
+universal memory or time ceiling; the XML budgets above remain independent.
+
 Lower **all four options** above for a server with less memory. Read large
 documents in a background job with an app-owned time and memory limit. Raise a
 named limit only for a document you trust and after measuring it. These counts

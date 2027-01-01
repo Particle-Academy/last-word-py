@@ -16,6 +16,7 @@ descendant walks use explicit stacks, as the rest of the reader does.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 import xml.etree.ElementTree as ET
 from typing import Any
 
@@ -68,8 +69,17 @@ def _val(el: ET.Element | None) -> str | None:
     return el.get("val") if el is not None else None
 
 
-def read(xml: bytes | str) -> dict[str, Any] | None:
+def read(xml: bytes | str, take_bytes: Callable[[int], bool] | None = None) -> dict[str, Any] | None:
     """`{"option": ..., "numberFormat": str | None}`, or None for a chart outside the model."""
+    if take_bytes is None:
+        left = 20_000_000
+        def local_budget(size: int) -> bool:
+            nonlocal left
+            if size > left:
+                return False
+            left -= size
+            return True
+        take_bytes = local_budget
     root = part_xml.parse(xml)
     if root is None:
         return None
@@ -92,7 +102,21 @@ def read(xml: bytes | str) -> dict[str, Any] | None:
         return None
     categories = _points(sers[0], "cat")
 
-    series = [_series(ser, idx, kind, stacked, categories) for idx, ser in enumerate(sers)]
+    series = []
+    sizes: dict[int, int] = {}
+    for idx, ser in enumerate(sers):
+        one = _series(ser, idx, kind, stacked, categories)
+        if kind == "pie":
+            needed = 0
+            for i, point in enumerate(one["data"]):
+                if i not in sizes:
+                    sizes[i] = len(point.get("name", "").encode("utf-8"))
+                needed += sizes[i]
+            cat = _child(ser, "cat")
+            stored = len("".join(cat.itertext()).encode("utf-8")) if cat is not None else 0
+            if needed > stored and not take_bytes(needed - stored):
+                return None
+        series.append(one)
 
     option: dict[str, Any] = {}
     title = _title_text(_child(chart, "title"))

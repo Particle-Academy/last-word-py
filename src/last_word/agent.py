@@ -274,7 +274,10 @@ def read(
     A .docx may show one header, footer, footnote or chart in many places. The first is free;
     each more costs its size in the model (as compact JSON, picture data left out) against
     `max_repeated_bytes`, 20,000,000 by default. Past that it is left out and counted in
-    `unrepresented`.
+    `unrepresented`. Derived chart text shares it. ODT counts additional row/cell
+    copies and explicit spaces; legacy DOC counts repeated source bytes and
+    additional record shells. Those formats refuse the file with ArchiveRefused,
+    reason archive_limit, limit maxRepeatedBytes, past it.
 
     A .docx or .odt with more than `max_attributes` attributes (256 by default) on one XML
     element raises `ArchiveRefused`, whose `limit` says so. So does one with more than
@@ -315,13 +318,13 @@ def read(
     if detected == _format.DOCX:
         return _settled(DocxReader(refuse_tracked_changes, preserve_tracked_changes, max_repeated_bytes, limits).read(data))
     if detected == _format.ODT:
-        return _settled(OdtReader(limits).read(data))
+        return _settled(OdtReader(limits, max_repeated_bytes).read(data))
     if detected == _format.RTF:
         return _settled(RtfReader().read(data))
     if detected == _format.DOC:
         # A compound file: DocReader reads a Word document and names anything
         # else (.xls, .ppt, .msg) itself, because only the container knows.
-        return _settled(DocReader().read(data))
+        return _settled(DocReader(max_repeated_bytes).read(data))
     if detected == _format.UNKNOWN:
         raise UnsupportedFormatException(
             _format.UNKNOWN,

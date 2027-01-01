@@ -32,9 +32,10 @@ the bytes available, never trusted to size a loop on their own.
 from __future__ import annotations
 
 from collections.abc import Iterator
+import json
 from typing import Any
 
-from ...exceptions import UnsupportedFormatException
+from ...exceptions import UnsupportedFormatException, ArchiveRefused
 from ...helpers.php import PHP_TRIM_CHARS
 from ..code_page import decode_code_page, from_code_point
 from ..structure import HEADING_NAME
@@ -53,7 +54,11 @@ def _s16(b: bytes, o: int) -> int:
 
 
 class WordBinary:
-    def __init__(self, file: CompoundFile) -> None:
+    def __init__(self, file: CompoundFile, max_repeated_bytes: int = 20_000_000) -> None:
+        self._max_repeated_bytes = max_repeated_bytes
+        self._copied_bytes = 0
+        self._seen_bytes: bytearray | None = None
+        self._repeated_character = False
         document = file.stream("WordDocument")
         if document is None:
             raise RuntimeError("The compound file has no WordDocument stream.")
@@ -76,6 +81,7 @@ class WordBinary:
         self.table = table
 
         self._read_pieces()
+        self._count_copies()
         self._read_styles()
         self._paragraph_runs = self._read_fkps(13, True)
         self._character_runs = self._read_fkps(12, False)
@@ -99,14 +105,18 @@ class WordBinary:
                 if compressed:
                     fc = piece_fc + (cp - cp_start)
                     if fc >= len(d):
+                        self._repeated_character = False
                         return
+                    self._visit(fc, 1)
                     yield decode_code_page(d[fc : fc + 1], 1252), fc
                     cp += 1
                     continue
 
                 fc = piece_fc + 2 * (cp - cp_start)
                 if fc + 2 > len(d):
+                    self._repeated_character = False
                     return
+                self._visit(fc, 2)
                 unit = u16(d, fc)
                 if paired_low:
                     paired_low = False
@@ -117,6 +127,48 @@ class WordBinary:
                 else:
                     yield from_code_point(unit), fc
                 cp += 1
+
+        self._repeated_character = False
+
+    def _count_copies(self) -> None:
+        ranges: list[tuple[int, int]] = []
+        total = 0
+        for start, end, offset, compressed in self._pieces:
+            wanted = max(0, min(end, self._text_length) - start)
+            width = 1 if compressed else 2
+            count = min(wanted, max(0, len(self.document) - offset) // width)
+            if count > 0:
+                ranges.append((offset, offset + count * width))
+                total += count * width
+            if count < wanted:
+                break
+        ranges.sort()
+        end = unique = 0
+        for first, last in ranges:
+            unique += max(0, last - max(first, end))
+            end = max(end, last)
+        self._copy_bytes(total - unique)
+        if self._copied_bytes > 0:
+            self._seen_bytes = bytearray((len(self.document) + 7) // 8)
+
+    def _visit(self, offset: int, width: int) -> None:
+        self._repeated_character = False
+        if self._seen_bytes is None:
+            return
+        for i in range(offset, offset + width):
+            slot, mask = i // 8, 1 << (i % 8)
+            value = self._seen_bytes[slot]
+            self._repeated_character = self._repeated_character or bool(value & mask)
+            self._seen_bytes[slot] = value | mask
+
+    def copy_record(self, record: dict[str, Any]) -> None:
+        if self._repeated_character:
+            self._copy_bytes(len(json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode("utf-8")))
+
+    def _copy_bytes(self, size: int) -> None:
+        if size > self._max_repeated_bytes - self._copied_bytes:
+            raise ArchiveRefused("archive_limit", "maxRepeatedBytes", self._max_repeated_bytes, self._max_repeated_bytes + 1)
+        self._copied_bytes += size
 
     def paragraph_at(self, fc: int) -> dict[str, Any]:
         props: dict[str, Any] = {"istd": 0, "ilfo": 0, "ilvl": 0, "inTable": False, "rowEnd": False, "header": False}

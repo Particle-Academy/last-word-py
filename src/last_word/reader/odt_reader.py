@@ -33,10 +33,12 @@ keeps the recursive walks here far below Python's frame limit.
 from __future__ import annotations
 
 import re
+import json
 from typing import Any
 
 from ..archive import office_template
 from ..archive.source_archive import SourceArchive
+from ..exceptions import ArchiveRefused
 from ..helpers.php import PHP_TRIM_CHARS, is_numeric, php_int
 from ..schema.schema import Schema
 from ..archive.part_xml import declares_doctype
@@ -61,11 +63,17 @@ _SKIPPED_INLINE = frozenset(
 
 
 class OdtReader:
-    def __init__(self, archive_limits: dict[str, int] | None = None) -> None:
+    def __init__(self, archive_limits: dict[str, int] | None = None, max_repeated_bytes: int = 20_000_000) -> None:
         self._archive_limits = archive_limits or {}
         self._automatic_styles: dict[str, Element] = {}
         self._list_styles: dict[str, Element] = {}
         self._repeated_cells = 0
+        self._max_repeated_bytes = max_repeated_bytes
+        self._repeated_bytes = 0
+        self._own_styles: dict[str, tuple[str, dict[str, bool | None]]] = {}
+        self._style_properties: dict[str, dict[str, tuple[bool | None, int]]] = {}
+        self._break_properties: dict[str, dict[str, bool]] = {}
+        self._ordered_styles: dict[str, bool] = {}
         self._source_kind = office_template.DOCUMENT
 
     def read(self, data: bytes) -> dict[str, Any]:
@@ -76,6 +84,11 @@ class OdtReader:
         self._automatic_styles = {}
         self._list_styles = {}
         self._repeated_cells = 0
+        self._repeated_bytes = 0
+        self._own_styles = {}
+        self._style_properties = {}
+        self._break_properties = {}
+        self._ordered_styles = {}
         self._index_styles(content, True)
         styles = _parse(parts.get("styles.xml"), "styles.xml", False)
         if styles is not None:
@@ -124,42 +137,86 @@ class OdtReader:
 
     def _flags(self, style_name: str) -> dict[str, bool]:
         """Direct formatting from an automatic style and its automatic parents."""
-        flags: dict[str, bool] = {}
-        seen: set[str] = set()
-        name = style_name
-        while name != "" and name in self._automatic_styles and name not in seen:
-            seen.add(name)
-            style = self._automatic_styles[name]
-            props = _child(style, "text-properties")
-            if props is not None:
-                weight = props.attrs.get("fo:font-weight", "")
-                if weight != "" and "bold" not in flags:
-                    flags["bold"] = weight == "bold" or (is_numeric(weight) and php_int(weight) >= 600)
-                italic = props.attrs.get("fo:font-style", "")
-                if italic != "" and "italic" not in flags:
-                    flags["italic"] = italic in ("italic", "oblique")
-                underline = props.attrs.get("style:text-underline-style", "")
-                if underline != "" and "underline" not in flags:
-                    flags["underline"] = underline != "none"
-                strike = props.attrs.get("style:text-line-through-style", "")
-                if strike != "" and "strike" not in flags:
-                    flags["strike"] = strike != "none"
-            name = style.attrs.get("style:parent-style-name", "")
+        found: list[tuple[str, int, int]] = []
+        for rank, key in enumerate(("bold", "italic", "underline", "strike")):
+            value, distance = self._style_property(style_name, key)
+            if value is True:
+                found.append((key, distance, rank))
+        found.sort(key=lambda item: (item[1], item[2]))
+        return {key: True for key, _, _ in found}
 
-        return {key: True for key, on in flags.items() if on}
+    def _style_property(self, name: str, key: str) -> tuple[bool | None, int]:
+        path: list[str] = []
+        seen: set[str] = set()
+        answer: tuple[bool | None, int] = (None, 0)
+        while name in self._automatic_styles and name not in seen:
+            known = self._style_properties.get(name, {}).get(key)
+            if known is not None:
+                answer = known
+                break
+            seen.add(name)
+            own = self._own_styles.get(name)
+            if own is None:
+                style = self._automatic_styles[name]
+                props = _child(style, "text-properties")
+                values = props.attrs if props is not None else {}
+                weight = values.get("fo:font-weight", "")
+                italic = values.get("fo:font-style", "")
+                underline = values.get("style:text-underline-style", "")
+                strike = values.get("style:text-line-through-style", "")
+                own = (style.attrs.get("style:parent-style-name", ""), {
+                    "bold": None if weight == "" else weight == "bold" or (is_numeric(weight) and php_int(weight) >= 600),
+                    "italic": None if italic == "" else italic in ("italic", "oblique"),
+                    "underline": None if underline == "" else underline != "none",
+                    "strike": None if strike == "" else strike != "none",
+                })
+                self._own_styles[name] = own
+            value = own[1][key]
+            if value is not None:
+                answer = (value, 0)
+                self._style_properties.setdefault(name, {})[key] = answer
+                break
+            path.append(name)
+            name = own[0]
+        for entry in reversed(path):
+            answer = (answer[0], 0 if answer[0] is None else answer[1] + 1)
+            self._style_properties.setdefault(entry, {})[key] = answer
+        return answer
+
+    @staticmethod
+    def _copy_bytes(value: Any) -> int:
+        return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+    def _repeat_bytes(self, size: int) -> None:
+        if size > self._max_repeated_bytes - self._repeated_bytes:
+            raise ArchiveRefused("archive_limit", "maxRepeatedBytes", self._max_repeated_bytes, self._max_repeated_bytes + 1)
+        self._repeated_bytes += size
 
     def _breaks(self, style_name: str, attribute: str) -> bool:
+        known = self._break_properties.get(style_name, {}).get(attribute)
+        if known is not None:
+            return known
         style = self._automatic_styles.get(style_name)
-        props = _child(style, "paragraph-properties") if style is not None else None
-        return props is not None and props.attrs.get(attribute) == "page"
+        if style is None:
+            return False
+        props = _child(style, "paragraph-properties")
+        result = props is not None and props.attrs.get(attribute) == "page"
+        self._break_properties.setdefault(style_name, {})[attribute] = result
+        return result
 
     def _list_is_ordered(self, list_style_name: str) -> bool:
+        known = self._ordered_styles.get(list_style_name)
+        if known is not None:
+            return known
         style = self._list_styles.get(list_style_name)
         if style is None:
             return False
         for level in style.children:
             if isinstance(level, Element) and level.attrs.get("text:level") == "1":
-                return level.local == "list-level-style-number"
+                result = level.local == "list-level-style-number"
+                self._ordered_styles[list_style_name] = result
+                return result
+        self._ordered_styles[list_style_name] = False
         return False
 
     # ─── Blocks ───────────────────────────────────────────────────────────
@@ -247,8 +304,10 @@ class OdtReader:
                         out["rowSpan"] = min(row_span, _MAX_REPEAT)
                     repeat = max(1, min(php_int(cell.attrs.get("table:number-columns-repeated")), _MAX_REPEAT))
                     cells.append(out)
+                    copy_bytes = self._copy_bytes(out) if repeat > 1 else 0
                     i = 1
                     while i < repeat and self._repeated_cells < _MAX_REPEATED_CELLS:
+                        self._repeat_bytes(copy_bytes)
                         cells.append(out)
                         self._repeated_cells += 1
                         i += 1
@@ -258,8 +317,10 @@ class OdtReader:
                 has_content = any(c["blocks"] for c in cells)
                 repeat = max(1, min(php_int(node.attrs.get("table:number-rows-repeated")), _MAX_REPEAT)) if has_content else 1
                 rows.append(row)
+                copy_bytes = self._copy_bytes(row) if repeat > 1 else 0
                 i = 1
                 while i < repeat and self._repeated_cells < _MAX_REPEATED_CELLS:
+                    self._repeat_bytes(copy_bytes)
                     rows.append(row)
                     self._repeated_cells += max(1, len(cells))
                     i += 1
@@ -300,6 +361,7 @@ class OdtReader:
                 self._collect(child, flags, href if href != "" else link, out, depth + 1)
             elif local == "s":
                 count = max(1, min(php_int(child.attrs.get("text:c") or "1"), _MAX_REPEAT))
+                self._repeat_bytes(count - 1)
                 _push(out, " " * count, flags, link, False)
             elif local == "tab":
                 _push(out, "\t", flags, link, False)
