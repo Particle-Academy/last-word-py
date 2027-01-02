@@ -55,7 +55,7 @@ class SourceArchive:
         bounds = _limits(limits or {})
         data = bytes(data)
         if len(data) > bounds["maxArchiveBytes"]:
-            raise ArchiveRefused("archive_limit")
+            raise ArchiveRefused("archive_limit", "maxArchiveBytes", bounds["maxArchiveBytes"], len(data))
         records, comment = _index(data, bounds)
         parts: dict[str, bytes] = {}
         for record in records:
@@ -149,7 +149,7 @@ def _index(data: bytes, limits: dict[str, int]) -> tuple[list[dict[str, Any]], b
     if _u16(data, end + 4) != 0 or _u16(data, end + 6) != 0 or _u16(data, end + 8) != count or count == 65535:
         raise ArchiveRefused("archive_unsupported")
     if count > limits["maxEntries"]:
-        raise ArchiveRefused("archive_limit")
+        raise ArchiveRefused("archive_limit", "maxEntries", limits["maxEntries"], count)
     directory = _u32(data, end + 16)
     at = directory
     if end - at < count * 46:
@@ -183,9 +183,13 @@ def _index(data: bytes, limits: dict[str, int]) -> tuple[list[dict[str, Any]], b
             raise ArchiveRefused("archive_duplicate")
         seen.add(name)
         expanded += size
-        if (size > limits["maxPartBytes"] or expanded > limits["maxExpandedBytes"]
-                or size > max(1, compressed) * limits["maxCompressionRatio"]):
-            raise ArchiveRefused("archive_limit")
+        if size > limits["maxPartBytes"]:
+            raise ArchiveRefused("archive_limit", "maxPartBytes", limits["maxPartBytes"], size)
+        if expanded > limits["maxExpandedBytes"]:
+            raise ArchiveRefused("archive_limit", "maxExpandedBytes", limits["maxExpandedBytes"], expanded)
+        if size > max(1, compressed) * limits["maxCompressionRatio"]:
+            divisor = max(1, compressed)
+            raise ArchiveRefused("archive_limit", "maxCompressionRatio", limits["maxCompressionRatio"], (size + divisor - 1) // divisor)
         if method == 0 and compressed != size:
             raise ArchiveRefused("archive_corrupt")
         _extra(data, at + 46 + name_length, extra_length)

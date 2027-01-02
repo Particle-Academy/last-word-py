@@ -21,6 +21,7 @@ from importlib import resources
 
 import os
 import re
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -252,6 +253,11 @@ def read(
     max_styles: int = 100_000,
     max_total_attributes: int = 2_500_000,
     max_model_elements: int = 400_000,
+    max_archive_bytes: int = DEFAULTS["maxArchiveBytes"],
+    max_entries: int = DEFAULTS["maxEntries"],
+    max_part_bytes: int = DEFAULTS["maxPartBytes"],
+    max_expanded_bytes: int = DEFAULTS["maxExpandedBytes"],
+    max_compression_ratio: int = DEFAULTS["maxCompressionRatio"],
 ) -> dict[str, Any]:
     """Parse a document back into the Doc model.
 
@@ -300,19 +306,14 @@ def read(
     if isinstance(max_repeated_bytes, bool) or not isinstance(max_repeated_bytes, int) or max_repeated_bytes < 1:
         raise ValueError("The read option max_repeated_bytes must be an integer of 1 or more.")
     limits = _xml_limits(max_attributes, max_namespace_lookups, max_structure_elements, max_styles, max_total_attributes, max_model_elements)
-    if isinstance(bytes_or_path, (bytes, bytearray)):
-        data = bytes(bytes_or_path)
-    elif isinstance(bytes_or_path, (str, os.PathLike)):
-        candidate = Path(bytes_or_path)
-        try:
-            is_file = candidate.is_file()
-        except (OSError, ValueError):
-            is_file = False
-        if not is_file:
-            raise ValueError("read() expects document bytes or a path to a document file.")
-        data = candidate.read_bytes()
-    else:
-        raise ValueError("read() expects document bytes or a path to a document file.")
+    limits.update(_read_archive_limits({
+        "max_archive_bytes": max_archive_bytes,
+        "max_entries": max_entries,
+        "max_part_bytes": max_part_bytes,
+        "max_expanded_bytes": max_expanded_bytes,
+        "max_compression_ratio": max_compression_ratio,
+    }))
+    data = _bounded_bytes(bytes_or_path, max_archive_bytes, caller="read")
 
     detected = _format.detect(data)
     if detected == _format.DOCX:
@@ -394,8 +395,9 @@ def _without_dangling_links(doc: dict[str, Any]) -> dict[str, Any]:
 _MAX_INPUT_BYTES = 67108864
 
 
-def _bounded_bytes(bytes_or_path: bytes | bytearray | str | os.PathLike[str]) -> bytes:
-    """Bytes, whether handed bytes or a path; a path is read with PHP's 64 MiB bound."""
+def _bounded_bytes(bytes_or_path: bytes | bytearray | str | os.PathLike[str],
+                   max_bytes: int = _MAX_INPUT_BYTES, *, caller: str = "convert_template") -> bytes:
+    """Read a regular local file without allocating the configured ceiling."""
     if isinstance(bytes_or_path, (bytes, bytearray)):
         return bytes(bytes_or_path)
     if isinstance(bytes_or_path, (str, os.PathLike)):
@@ -406,11 +408,38 @@ def _bounded_bytes(bytes_or_path: bytes | bytearray | str | os.PathLike[str]) ->
             is_file = False
         if is_file:
             with candidate.open("rb") as handle:
-                data = handle.read(_MAX_INPUT_BYTES + 1)
-            if len(data) > _MAX_INPUT_BYTES:
-                raise ArchiveRefused("archive_limit")
-            return data
+                info = os.fstat(handle.fileno())
+                if not stat.S_ISREG(info.st_mode):
+                    raise ArchiveRefused("archive_path")
+                if info.st_size > max_bytes:
+                    raise ArchiveRefused("archive_limit", "maxArchiveBytes", max_bytes, info.st_size)
+                chunks: list[bytes] = []
+                total = 0
+                while True:
+                    chunk = handle.read(min(65536, max_bytes - total) + 1)
+                    if not chunk:
+                        return b"".join(chunks)
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise ArchiveRefused("archive_limit", "maxArchiveBytes", max_bytes, total)
+                    chunks.append(chunk)
+    if caller == "read":
+        raise ValueError("read() expects document bytes or a path to a document file.")
     raise ValueError("convert_template() expects package bytes or a path to a package file.")
+
+
+def _read_archive_limits(options: dict[str, int]) -> dict[str, int]:
+    names = {
+        "max_archive_bytes": "maxArchiveBytes",
+        "max_entries": "maxEntries",
+        "max_part_bytes": "maxPartBytes",
+        "max_expanded_bytes": "maxExpandedBytes",
+        "max_compression_ratio": "maxCompressionRatio",
+    }
+    for name, value in options.items():
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError(f"The option {name} must be an integer of 1 or more.")
+    return {names[name]: value for name, value in options.items()}
 
 
 def convert_template(
@@ -459,6 +488,11 @@ def from_bytes(
     max_styles: int = 100_000,
     max_total_attributes: int = 2_500_000,
     max_model_elements: int = 400_000,
+    max_archive_bytes: int = DEFAULTS["maxArchiveBytes"],
+    max_entries: int = DEFAULTS["maxEntries"],
+    max_part_bytes: int = DEFAULTS["maxPartBytes"],
+    max_expanded_bytes: int = DEFAULTS["maxExpandedBytes"],
+    max_compression_ratio: int = DEFAULTS["maxCompressionRatio"],
 ) -> dict[str, Any]:
     """Alias of `read()` for symmetry with `to_bytes()`."""
     return read(
@@ -472,6 +506,11 @@ def from_bytes(
         max_styles=max_styles,
         max_total_attributes=max_total_attributes,
         max_model_elements=max_model_elements,
+        max_archive_bytes=max_archive_bytes,
+        max_entries=max_entries,
+        max_part_bytes=max_part_bytes,
+        max_expanded_bytes=max_expanded_bytes,
+        max_compression_ratio=max_compression_ratio,
     )
 
 

@@ -1,0 +1,7 @@
+[
+  {"key":"maxArchiveBytes","python":"max_archive_bytes","default":67108864},
+  {"key":"maxEntries","python":"max_entries","default":16384},
+  {"key":"maxPartBytes","python":"max_part_bytes","default":67108864},
+  {"key":"maxExpandedBytes","python":"max_expanded_bytes","default":268435456},
+  {"key":"maxCompressionRatio","python":"max_compression_ratio","default":1000}
+]
