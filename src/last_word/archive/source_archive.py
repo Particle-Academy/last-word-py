@@ -133,56 +133,95 @@ def _u32(data: bytes, at: int) -> int:
     return struct.unpack_from("<I", data, at)[0]
 
 
+def _u64(data: bytes, at: int) -> int:
+    low, high = _u32(data, at), _u32(data, at + 4)
+    if high > 0x1FFFFF:
+        raise ArchiveRefused("archive_corrupt")
+    return low + high * 4294967296
+
+
+def _directory(data: bytes, end: int) -> tuple[int, int, int]:
+    count, size, directory = _u16(data, end + 10), _u32(data, end + 12), _u32(data, end + 16)
+    if _u16(data, end + 4) != 0 or _u16(data, end + 6) != 0:
+        raise ArchiveRefused("archive_unsupported")
+    if end >= 20 and _u32(data, end - 20) == 0x07064B50:
+        locator = end - 20
+        if _u32(data, locator + 4) != 0 or _u32(data, locator + 16) != 1:
+            raise ArchiveRefused("archive_unsupported")
+        record = _u64(data, locator + 8)
+        _bounds(data, record, 56, locator)
+        length = _u64(data, record + 4)
+        if _u32(data, record) != 0x06064B50 or length < 44 or record + 12 + length != locator:
+            raise ArchiveRefused("archive_corrupt")
+        if _u16(data, record + 14) > 45 or _u32(data, record + 16) != 0 or _u32(data, record + 20) != 0:
+            raise ArchiveRefused("archive_unsupported")
+        actual = [_u64(data, record + offset) for offset in (24, 32, 40, 48)]
+        for i, value in enumerate((_u16(data, end + 8), count, size, directory)):
+            if value != (0xFFFF if i < 2 else 0xFFFFFFFF) and value != actual[i]:
+                raise ArchiveRefused("archive_corrupt")
+        if actual[0] != actual[1] or actual[3] + actual[2] != record:
+            raise ArchiveRefused("archive_corrupt")
+        return actual[1], actual[3], record
+    if (_u16(data, end + 8) != count or count == 0xFFFF or size == 0xFFFFFFFF
+            or directory == 0xFFFFFFFF or directory + size != end):
+        raise ArchiveRefused("archive_corrupt")
+    return count, directory, end
+
+
 def _index(data: bytes, limits: dict[str, int]) -> tuple[list[dict[str, Any]], bytes]:
     length = len(data)
     end = None
-    at = length - 22
-    while at >= max(0, length - 65557):
+    for at in range(length - 22, max(0, length - 65557) - 1, -1):
         if (data[at:at + 4] == b"PK\x05\x06" and at + 22 + _u16(data, at + 20) == length
-                and _u32(data, at + 16) + _u32(data, at + 12) == at):
+                and (_u32(data, at + 16) + _u32(data, at + 12) == at
+                     or (at >= 20 and _u32(data, at - 20) == 0x07064B50))):
             end = at
             break
-        at -= 1
     if end is None:
         raise ArchiveRefused("archive_corrupt")
-    count = _u16(data, end + 10)
-    if _u16(data, end + 4) != 0 or _u16(data, end + 6) != 0 or _u16(data, end + 8) != count or count == 65535:
-        raise ArchiveRefused("archive_unsupported")
+    count, directory, directory_end = _directory(data, end)
     if count > limits["maxEntries"]:
         raise ArchiveRefused("archive_limit", "maxEntries", limits["maxEntries"], count)
-    directory = _u32(data, end + 16)
-    at = directory
-    if end - at < count * 46:
+    if directory_end - directory < count * 46:
         raise ArchiveRefused("archive_corrupt")
-
     records: list[dict[str, Any]] = []
     seen: set[str] = set()
     regions: list[tuple[int, int]] = []
     expanded = 0
+    at = directory
     for _ in range(count):
-        _bounds(data, at, 46, end)
+        _bounds(data, at, 46, directory_end)
         if _u32(data, at) != 0x02014B50:
             raise ArchiveRefused("archive_corrupt")
-        flags = _u16(data, at + 8)
-        method = _u16(data, at + 10)
-        crc = _u32(data, at + 16)
-        compressed = _u32(data, at + 20)
-        size = _u32(data, at + 24)
-        name_length = _u16(data, at + 28)
-        extra_length = _u16(data, at + 30)
-        comment_length = _u16(data, at + 32)
-        local = _u32(data, at + 42)
-        if ((flags & ~0x080E) != 0 or method not in (0, 8)
-                or (method == 0 and (flags & 6) != 0) or _u16(data, at + 34) != 0
-                or 0xFFFFFFFF in (compressed, size, local) or _u16(data, at + 6) > 20):
+        version, flags, method, crc = _u16(data, at + 6), _u16(data, at + 8), _u16(data, at + 10), _u32(data, at + 16)
+        name_length, extra_length, comment_length = _u16(data, at + 28), _u16(data, at + 30), _u16(data, at + 32)
+        if (flags & ~0x080E) != 0 or method not in (0, 8) or (method == 0 and (flags & 6) != 0) or version > 45:
             raise ArchiveRefused("archive_unsupported")
-        _bounds(data, at + 46, name_length + extra_length + comment_length, end)
+        _bounds(data, at + 46, name_length + extra_length + comment_length, directory_end)
         raw_name = data[at + 46:at + 46 + name_length]
         name = _name(raw_name, flags)
         if name in seen:
             raise ArchiveRefused("archive_duplicate")
         seen.add(name)
+        central64 = _extra(data, at + 46 + name_length, extra_length)
+        values = [_u32(data, at + 24), _u32(data, at + 20), _u32(data, at + 42), _u16(data, at + 34)]
+        offset = 0
+        for key, value in enumerate(values):
+            if value == (0xFFFF if key == 3 else 0xFFFFFFFF):
+                if central64 is None or version < 45:
+                    raise ArchiveRefused("archive_corrupt")
+                width = 4 if key == 3 else 8
+                _bounds(central64, offset, width)
+                values[key] = _u32(central64, offset) if width == 4 else _u64(central64, offset)
+                offset += width
+        if central64 is not None and offset != len(central64):
+            raise ArchiveRefused("archive_corrupt")
+        size, compressed, local, disk = values
+        if disk != 0:
+            raise ArchiveRefused("archive_unsupported")
         expanded += size
+        if expanded > 9007199254740991:
+            raise ArchiveRefused("archive_corrupt")
         if size > limits["maxPartBytes"]:
             raise ArchiveRefused("archive_limit", "maxPartBytes", limits["maxPartBytes"], size)
         if expanded > limits["maxExpandedBytes"]:
@@ -192,25 +231,35 @@ def _index(data: bytes, limits: dict[str, int]) -> tuple[list[dict[str, Any]], b
             raise ArchiveRefused("archive_limit", "maxCompressionRatio", limits["maxCompressionRatio"], (size + divisor - 1) // divisor)
         if method == 0 and compressed != size:
             raise ArchiveRefused("archive_corrupt")
-        _extra(data, at + 46 + name_length, extra_length)
         _bounds(data, local, 30, directory)
-        if (_u32(data, local) != 0x04034B50 or _u16(data, local + 4) != _u16(data, at + 6)
+        if (_u32(data, local) != 0x04034B50 or _u16(data, local + 4) != version
                 or _u16(data, local + 6) != flags or _u16(data, local + 8) != method):
             raise ArchiveRefused("archive_corrupt")
-        local_name = _u16(data, local + 26)
-        local_extra = _u16(data, local + 28)
+        local_name, local_extra = _u16(data, local + 26), _u16(data, local + 28)
         start = local + 30 + local_name + local_extra
         _bounds(data, local + 30, local_name + local_extra + compressed, directory)
         if data[local + 30:local + 30 + local_name] != raw_name:
             raise ArchiveRefused("archive_corrupt")
-        _extra(data, local + 30 + local_name, local_extra)
-        for offset, expected in ((14, crc), (18, compressed), (22, size)):
-            value = _u32(data, local + offset)
-            if value != expected and not ((flags & 8) != 0 and value == 0):
+        local64 = _extra(data, local + 30 + local_name, local_extra)
+        if local64 is not None and (len(local64) != 16 or version < 45):
+            raise ArchiveRefused("archive_corrupt")
+        streamed = (flags & 8) != 0
+        for field, expected in ((14, crc), (18, compressed), (22, size)):
+            value = _u32(data, local + field)
+            if field != 14 and value == 0xFFFFFFFF:
+                if local64 is None:
+                    raise ArchiveRefused("archive_corrupt")
+                value = _u64(local64, 0 if field == 22 else 8)
+            if value != expected and not (streamed and value == 0):
                 raise ArchiveRefused("archive_corrupt")
+        if local64 is not None:
+            for field, expected in ((0, size), (8, compressed)):
+                value = _u64(local64, field)
+                if value != expected and not (streamed and value == 0):
+                    raise ArchiveRefused("archive_corrupt")
         finish = start + compressed
-        if flags & 8:
-            finish = _descriptor(data, finish, directory, crc, compressed, size)
+        if streamed:
+            finish = _descriptor(data, finish, directory, crc, compressed, size, local64 is not None or central64 is not None)
         records.append({
             "name": name, "size": size, "crc": crc, "compressed": compressed, "start": start,
             "local": local, "finish": finish, "central": at,
@@ -219,7 +268,7 @@ def _index(data: bytes, limits: dict[str, int]) -> tuple[list[dict[str, Any]], b
         })
         regions.append((local, finish))
         at += 46 + name_length + extra_length + comment_length
-    if at != end:
+    if at != directory_end:
         raise ArchiveRefused("archive_corrupt")
     previous = 0
     for region_start, region_finish in sorted(regions):
@@ -249,22 +298,33 @@ def _name(raw: bytes, flags: int) -> str:
     return name
 
 
-def _extra(data: bytes, start: int, length: int) -> None:
+def _extra(data: bytes, start: int, length: int) -> bytes | None:
     finish = start + length
+    zip64 = None
     while start < finish:
         _bounds(data, start, 4, finish)
-        ident = _u16(data, start)
-        size = _u16(data, start + 2)
+        ident, size = _u16(data, start), _u16(data, start + 2)
         _bounds(data, start + 4, size, finish)
-        if ident in (1, 0x9901):
+        if ident == 0x9901:
             raise ArchiveRefused("archive_unsupported")
+        if ident == 1:
+            if zip64 is not None:
+                raise ArchiveRefused("archive_corrupt")
+            zip64 = data[start + 4:start + 4 + size]
         start += 4 + size
+    return zip64
 
 
-def _descriptor(data: bytes, at: int, end: int, crc: int, compressed: int, size: int) -> int:
+def _same64(data: bytes, at: int, value: int) -> bool:
+    return _u32(data, at) == value % 4294967296 and _u32(data, at + 4) == value // 4294967296
+
+
+def _descriptor(data: bytes, at: int, end: int, crc: int, compressed: int, size: int, zip64: bool) -> int:
+    length = 20 if zip64 else 12
     for prefix in (0, 4):
-        if (at + prefix + 12 <= end and (prefix == 0 or _u32(data, at) == 0x08074B50)
-                and _u32(data, at + prefix) == crc and _u32(data, at + prefix + 4) == compressed
-                and _u32(data, at + prefix + 8) == size):
-            return at + prefix + 12
+        if (at + prefix + length <= end and (prefix == 0 or _u32(data, at) == 0x08074B50)
+                and _u32(data, at + prefix) == crc
+                and (_same64(data, at + prefix + 4, compressed) if zip64 else _u32(data, at + prefix + 4) == compressed)
+                and (_same64(data, at + prefix + 12, size) if zip64 else _u32(data, at + prefix + 8) == size)):
+            return at + prefix + length
     raise ArchiveRefused("archive_corrupt")

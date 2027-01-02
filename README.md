@@ -626,3 +626,6 @@ product.
 ## ⭐ Star Fancy Dev Kit
 
 If this package is useful to you, a quick ⭐ on the repo really helps us build a better kit. Thank you!
+
+Small ZIP64 archives from streaming writers are supported under the same
+configurable archive limits. Inconsistent metadata is refused.

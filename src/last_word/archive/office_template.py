@@ -339,7 +339,7 @@ def _rebuild(archive: SourceArchive, replacements: dict[str, bytes]) -> bytes:
         name = entry["name"]
         if name not in replacements:
             record = original[entry["central"]:entry["central"] + entry["centralLength"]]
-            central += record[:42] + struct.pack("<I", offsets[name]) + record[46:]
+            central += _relocate_central(record, offsets[name])
             continue
         data = replacements[name]
         raw_name = name.encode("utf-8")
@@ -387,3 +387,24 @@ class OfficeTemplate:
     FAMILY = FAMILY
     kind = staticmethod(kind)
     convert = staticmethod(convert)
+
+
+def _relocate_central(record: bytes | bytearray, offset: int) -> bytes:
+    """Keep a verified ZIP64 record's offset in its existing 64-bit slot."""
+    out = bytearray(record)
+    if struct.unpack_from("<I", out, 42)[0] != 0xFFFFFFFF:
+        struct.pack_into("<I", out, 42, offset)
+        return bytes(out)
+    at = 46 + struct.unpack_from("<H", out, 28)[0]
+    end = at + struct.unpack_from("<H", out, 30)[0]
+    while at < end:
+        if struct.unpack_from("<H", out, at)[0] == 1:
+            slot = at + 4
+            if struct.unpack_from("<I", out, 24)[0] == 0xFFFFFFFF:
+                slot += 8
+            if struct.unpack_from("<I", out, 20)[0] == 0xFFFFFFFF:
+                slot += 8
+            struct.pack_into("<Q", out, slot, offset)
+            return bytes(out)
+        at += 4 + struct.unpack_from("<H", out, at + 2)[0]
+    raise RuntimeError("Verified ZIP64 offset is missing.")
